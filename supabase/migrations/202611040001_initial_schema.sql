@@ -668,4 +668,5 @@ insert into public.subjects (name, academic_level) values
   ('History', 'Advanced Level (A-Level)'),
   ('Kiswahili', 'Advanced Level (A-Level)'),
   ('English Language', 'Advanced Level (A-Level)')
+  ('literature in English', 'Advanced Level (A-Level)'),
 on conflict (name, academic_level) do nothing;

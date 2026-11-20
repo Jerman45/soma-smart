@@ -1,5 +1,7 @@
 import { supabase } from './supabase'
 import type { Database } from './database.types'
+import { isDemoModeEnabled } from './demo'
+import { getDemoFileUrl, getDemoState, getDemoStats, setDemoState } from './demoStore'
 
 type ProfileRow = Database['public']['Tables']['profiles']['Row']
 type CategoryRow = Database['public']['Tables']['categories']['Row']
@@ -50,6 +52,11 @@ function failRequest(message: string, cause: unknown): never {
 }
 
 export async function getCategories(includeInactive = false): Promise<Category[]> {
+  if (isDemoModeEnabled()) {
+    const { categories } = getDemoState()
+    const list = includeInactive ? categories : categories.filter((category) => category.is_active)
+    return [...list].sort((a, b) => a.name.localeCompare(b.name))
+  }
   let query = client().from('categories').select('id,name,description,icon,is_active,created_at,resources(count)').order('name')
   if (!includeInactive) query = query.eq('is_active', true)
   const { data, error } = await query
@@ -61,6 +68,11 @@ export async function getCategories(includeInactive = false): Promise<Category[]
 }
 
 export async function getSubjects(includeInactive = false): Promise<Subject[]> {
+  if (isDemoModeEnabled()) {
+    const { subjects } = getDemoState()
+    const list = includeInactive ? subjects : subjects.filter((subject) => subject.is_active)
+    return [...list].sort((a, b) => a.name.localeCompare(b.name))
+  }
   let query = client().from('subjects').select('id,name,academic_level,is_active').order('name')
   if (!includeInactive) query = query.eq('is_active', true)
   const { data, error } = await query
@@ -71,6 +83,31 @@ export async function getSubjects(includeInactive = false): Promise<Subject[]> {
 export async function getResources(filters: ResourceFilters = {}): Promise<{ items: Resource[]; count: number }> {
   const pageSize = filters.limit ?? 12
   const page = filters.page ?? 0
+  if (isDemoModeEnabled()) {
+    let items = [...getDemoState().resources]
+    if (!filters.includeUnpublished) items = items.filter((resource) => resource.status === 'published')
+    if (filters.q) {
+      const q = filters.q.trim().toLowerCase()
+      items = items.filter((resource) => {
+        const haystack = [resource.title, resource.description ?? '', resource.author ?? '', resource.publisher ?? '', resource.categories?.name ?? '', resource.subjects?.name ?? '', ...(resource.keywords ?? [])].join(' ').toLowerCase()
+        return haystack.includes(q)
+      })
+    }
+    if (filters.category) {
+      const isId = /^[0-9a-f-]{8,}$/i.test(filters.category) && filters.category.includes('-')
+      items = items.filter((resource) => isId ? resource.category_id === filters.category : resource.categories?.name === filters.category)
+    }
+    if (filters.subject) items = items.filter((resource) => resource.subject_id === filters.subject)
+    if (filters.level) items = items.filter((resource) => resource.academic_level === filters.level)
+    if (filters.classLevel) items = items.filter((resource) => resource.class_level === filters.classLevel)
+    if (filters.year) items = items.filter((resource) => resource.academic_year === Number(filters.year))
+    if (filters.sort === 'popular') items.sort((a, b) => b.download_count - a.download_count)
+    else if (filters.sort === 'alphabetical') items.sort((a, b) => a.title.localeCompare(b.title))
+    else items.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    const count = items.length
+    const start = page * pageSize
+    return { items: items.slice(start, start + pageSize), count }
+  }
   let query = client().from('resources').select('*,categories!inner(name),subjects(name)', { count: 'exact' })
   if (!filters.includeUnpublished) query = query.eq('status', 'published')
   if (filters.q) {
@@ -100,24 +137,41 @@ export async function getResources(filters: ResourceFilters = {}): Promise<{ ite
 }
 
 export async function getResource(id: string): Promise<Resource | null> {
+  if (isDemoModeEnabled()) {
+    const resource = getDemoState().resources.find((entry) => entry.id === id && entry.status === 'published')
+    return resource ?? null
+  }
   const { data, error } = await client().from('resources').select('*,categories!inner(name),subjects(name)').eq('id', id).eq('status', 'published').maybeSingle()
   if (error) failRequest('This resource could not be opened. Please try again.', error)
   return data as Resource | null
 }
 
 export async function getSignedFileUrl(path: string): Promise<string> {
+  if (isDemoModeEnabled()) {
+    const resource = getDemoState().resources.find((entry) => entry.file_path === path)
+    if (!resource) throw new Error('This demo document could not be opened.')
+    return getDemoFileUrl(resource.id, resource.title)
+  }
   const { data, error } = await client().storage.from('documents').createSignedUrl(path, 3600)
   if (error) failRequest('This document could not be opened. Please try again later.', error)
   return data.signedUrl
 }
 
 export async function getSignedCoverUrl(path: string): Promise<string> {
+  if (isDemoModeEnabled()) {
+    throw new Error('Demo covers are not available.')
+  }
   const { data, error } = await client().storage.from('covers').createSignedUrl(path, 3600)
   if (error) failRequest('This cover image could not be opened. Please try again later.', error)
   return data.signedUrl
 }
 
 export async function recordDownload(resourceId: string): Promise<void> {
+  if (isDemoModeEnabled()) {
+    const state = getDemoState()
+    setDemoState({ resources: state.resources.map((resource) => resource.id === resourceId ? { ...resource, download_count: resource.download_count + 1 } : resource) })
+    return
+  }
   const { error } = await client().rpc('record_download', { resource_uuid: resourceId })
   if (error) failRequest('This download could not be recorded. Please try again.', error)
 }
@@ -147,6 +201,7 @@ export async function downloadResourceFile(resource: Pick<Resource, 'id' | 'file
 }
 
 export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
+  if (isDemoModeEnabled()) return getDemoStats()
   const { data, error } = await client().rpc('admin_dashboard_stats_v2')
   if (error) failRequest('Dashboard statistics could not be loaded. Please try again.', error)
   if (!data[0]) throw new Error('Dashboard statistics are unavailable. Sign in again.')
@@ -154,6 +209,7 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
 }
 
 export async function getAdminProfiles(): Promise<AdminProfile[]> {
+  if (isDemoModeEnabled()) return [...getDemoState().profiles]
   const { data, error } = await client().from('profiles').select('id,full_name,role,created_at').order('created_at', { ascending: true })
   if (error) failRequest('Administrator accounts could not be loaded. Please try again.', error)
   return data
@@ -170,12 +226,19 @@ export async function setAdminProfileName(name: string): Promise<void> {
 }
 
 export async function getReports(): Promise<ResourceReport[]> {
+  if (isDemoModeEnabled()) return [...getDemoState().reports]
   const { data, error } = await client().from('reports').select('*,resources(title)').order('created_at', { ascending: false }).limit(100)
   if (error) failRequest('Resource reports could not be loaded. Please try again.', error)
   return data as ResourceReport[]
 }
 
 export async function createReport(resourceId: string, reason: string, description: string): Promise<void> {
+  if (isDemoModeEnabled()) {
+    const state = getDemoState()
+    const resource = state.resources.find((entry) => entry.id === resourceId)
+    setDemoState({ reports: [{ id: `demo-report-${Date.now()}`, resource_id: resourceId, reason: reason.trim(), description: description.trim() || null, status: 'open', created_at: new Date().toISOString(), resources: resource ? { title: resource.title } : null }, ...state.reports] })
+    return
+  }
   const { error } = await client().rpc('submit_resource_report', {
     resource_uuid: resourceId,
     report_reason: reason.trim(),
@@ -195,6 +258,11 @@ export async function submitContactMessage(input: {
   subject: string
   message: string
 }): Promise<void> {
+  if (isDemoModeEnabled()) {
+    const state = getDemoState()
+    setDemoState({ contactMessages: [{ id: `demo-msg-${Date.now()}`, full_name: input.fullName.trim(), email: input.email.trim(), subject: input.subject.trim(), message: input.message.trim(), status: 'new', created_at: new Date().toISOString() }, ...state.contactMessages] })
+    return
+  }
   const { error } = await client().rpc('submit_contact_message', {
     sender_name: input.fullName.trim(),
     sender_email: input.email.trim(),
@@ -205,6 +273,7 @@ export async function submitContactMessage(input: {
 }
 
 export async function getContactMessages(): Promise<ContactMessage[]> {
+  if (isDemoModeEnabled()) return [...getDemoState().contactMessages]
   const { data, error } = await client().from('contact_messages').select('*').order('created_at', { ascending: false }).limit(100)
   if (error) failRequest('Contact messages could not be loaded. Please try again.', error)
   return data

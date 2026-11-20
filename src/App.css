@@ -228,3 +228,7 @@
   .info-page { padding-top: 47px; }.info-page h1 { font-size: 44px; }.info-page > p { font-size: 11px; }
   .login-card { padding: 24px 19px; }.admin-page { grid-template-columns: 1fr; }.admin-sidebar { min-height: 0; padding: 11px 15px; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 4px; border-right: 0; border-bottom: 1px solid #e7ece7; }.admin-sidebar .brand { width: 100%; margin: 0 0 4px; }.admin-nav-label,.admin-sidebar-bottom { display: none; }.admin-sidebar .admin-nav { width: auto; padding: 6px; display: flex; gap: 4px; font-size: 8px; }.admin-sidebar .admin-logout { display: none; }.admin-main { padding: 21px 14px 35px; }.admin-stats { grid-template-columns: repeat(2,1fr); }.admin-columns,.taxonomy-grid { grid-template-columns: minmax(0,1fr); }.admin-resource-row { gap: 5px; }.admin-resource-copy { max-width: 32%; }.status-pill { font-size: 6px; }.table-action { font-size: 7px; }.admin-resource-row .table-action { padding: 4px 3px; }.form-two-col { gap: 7px; }.taxonomy-form { grid-template-columns: 1fr 1fr; }.taxonomy-form .button { grid-column: 1 / -1; }
 }
+
+.demo-mode-banner { display: flex; flex-direction: column; gap: 4px; margin: 0 0 18px; padding: 14px 16px; border: 1px solid #7dd3ae; border-radius: 14px; background: #ecfdf5; color: #064e3b; }
+.demo-mode-banner strong { font-family: Manrope, sans-serif; font-size: 13px; letter-spacing: .08em; }
+.demo-mode-banner span { font-size: 12px; line-height: 1.5; color: #065f46; }

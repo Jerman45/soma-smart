@@ -69,6 +69,9 @@ import {
   type Subject,
 } from './lib/library'
 import { supabase, supabaseConfigured } from './lib/supabase'
+import { disableDemoMode, enableDemoMode, isDemoModeAllowed, isDemoModeEnabled } from './lib/demo'
+import { DEMO_ADMIN_ID, DEMO_ADMIN_NAME, computeDemoStats } from './lib/demoData'
+import { getDemoState, resetDemoState, setDemoState } from './lib/demoStore'
 import './App.css'
 
 const currentYear = new Date().getFullYear()
@@ -274,7 +277,7 @@ function HomePage() {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    if (!supabaseConfigured) return
+    if (!supabaseConfigured && !isDemoModeEnabled()) return
     let active = true
     Promise.all([getCategories(), getResources({ limit: 4, sort: 'recent' }), getResources({ limit: 4, sort: 'popular' })])
       .then(([nextCategories, nextResources, nextPopular]) => {
@@ -378,7 +381,7 @@ function LibraryPage() {
   const [categories, setCategories] = useState<Category[]>([])
   const [subjects, setSubjects] = useState<Subject[]>([])
   const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(supabaseConfigured)
+  const [loading, setLoading] = useState(supabaseConfigured || isDemoModeEnabled())
   const [error, setError] = useState('')
   const [page, setPage] = useState(0)
 
@@ -394,7 +397,7 @@ function LibraryPage() {
   const activeCategory = categories.find((category) => category.name === filters.category || category.id === filters.category)
 
   useEffect(() => {
-    if (!supabaseConfigured) return
+    if (!supabaseConfigured && !isDemoModeEnabled()) return
     let active = true
     Promise.all([
       getResources({ ...filters, page, limit: 12 }),
@@ -453,11 +456,12 @@ function LibraryPage() {
       </div>
       {hasFilters && <button className="clear-filters" type="button" onClick={clearFilters}>Clear all filters <X size={14} /></button>}
       {hasFilters && <div className="active-filter-list" aria-label="Active filters">{filters.q && <button type="button" onClick={() => changeFilter('q', '')}>“{filters.q}” <X size={12} /></button>}{activeCategory && <button type="button" onClick={() => changeFilter('category', '')}>{activeCategory.name} <X size={12} /></button>}{filters.subject && <button type="button" onClick={() => changeFilter('subject', '')}>{subjects.find((subject) => subject.id === filters.subject)?.name ?? 'Subject'} <X size={12} /></button>}{filters.level && <button type="button" onClick={() => changeFilter('level', '')}>{filters.level} <X size={12} /></button>}{filters.classLevel && <button type="button" onClick={() => changeFilter('class', '')}>{filters.classLevel} <X size={12} /></button>}{filters.year && <button type="button" onClick={() => changeFilter('year', '')}>{filters.year} <X size={12} /></button>}</div>}
-      {!supabaseConfigured && <ConfigNotice />}
+      {!supabaseConfigured && !isDemoModeEnabled() && <ConfigNotice />}
+      {isDemoModeEnabled() && <p className="success-message" role="status"><Check size={16} /> Demo Mode is active — browsing sample library data (local only).</p>}
       {error && <div className="error-panel" role="alert">{error}</div>}
       {loading ? <div className="loading-grid" aria-label="Loading resources">{Array.from({ length: 6 }, (_, index) => <div className="skeleton-card" key={index}><div></div><span></span><span></span></div>)}</div>
         : items.length ? <div className="resource-grid library-resource-grid">{items.map((resource) => <ResourceCard key={resource.id} resource={resource} />)}</div>
-          : <div className="library-empty"><span className="empty-icon"><Search size={22} /></span><h2>{supabaseConfigured ? 'No resources found just yet.' : 'Your library will be right here.'}</h2><p>{supabaseConfigured ? 'Try changing your search or clearing one of the filters.' : 'Connect your Supabase project to search and browse published resources.'}</p>{hasFilters && <button className="button button-secondary" type="button" onClick={clearFilters}>Clear filters</button>}</div>}
+          : <div className="library-empty"><span className="empty-icon"><Search size={22} /></span><h2>{supabaseConfigured || isDemoModeEnabled() ? 'No resources found just yet.' : 'Your library will be right here.'}</h2><p>{supabaseConfigured || isDemoModeEnabled() ? 'Try changing your search or clearing one of the filters.' : 'Connect your Supabase project to search and browse published resources.'}</p>{hasFilters && <button className="button button-secondary" type="button" onClick={clearFilters}>Clear filters</button>}</div>}
       {total > 12 && <div className="pagination"><button type="button" disabled={page === 0 || loading} onClick={() => { setLoading(true); setPage((current) => current - 1); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Previous</button><span>Page {page + 1} of {Math.ceil(total / 12)}</span><button type="button" disabled={(page + 1) * 12 >= total || loading} onClick={() => { setLoading(true); setPage((current) => current + 1); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Next</button></div>}
     </div>
   </main>
@@ -468,7 +472,7 @@ function ResourcePage() {
   const [resource, setResource] = useState<Resource | null>(null)
   const [signedUrl, setSignedUrl] = useState('')
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(supabaseConfigured)
+  const [loading, setLoading] = useState(supabaseConfigured || isDemoModeEnabled())
   const [downloading, setDownloading] = useState(false)
   const [downloadNotice, setDownloadNotice] = useState('')
   const [relatedResources, setRelatedResources] = useState<Resource[]>([])
@@ -480,7 +484,7 @@ function ResourcePage() {
 
   useEffect(() => {
     let active = true
-    if (!supabaseConfigured) return
+    if (!supabaseConfigured && !isDemoModeEnabled()) return
     getResource(id).then(async (item) => {
       if (!item) return
       const url = await getSignedFileUrl(item.file_path)
@@ -640,11 +644,251 @@ function AdminLoginPage() {
     navigate('/admin')
   }
 
-  return <main className="login-page"><form className="login-card" onSubmit={login}><span className="login-logo"><LockKeyhole size={21} /></span><span className="eyebrow eyebrow-dark">SOMA SMART ADMINISTRATION</span><h1>Administrator sign in</h1><p>This area is restricted. Only authorized SOMA SMART administrators can sign in.</p><label>Email address<input type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required /></label><label>Password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>{error && <p className="inline-error" role="alert">{error}</p>}<button className="button button-primary login-submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in securely'} <ArrowRight size={16} /></button><small>Public/student sign-in is not available. Contact the site owner if you need administrator access.</small><Link className="back-link" to="/">← Back to SOMA SMART</Link></form></main>
+  return <main className="login-page"><form className="login-card" onSubmit={login}><span className="login-logo"><LockKeyhole size={21} /></span><span className="eyebrow eyebrow-dark">SOMA SMART ADMINISTRATION</span><h1>Administrator sign in</h1><p>This area is restricted. Only authorized SOMA SMART administrators can sign in.</p><label>Email address<input type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required /></label><label>Password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label><Link className="back-link" to="/admin/forgot-password">Forgot password?</Link>{error && <p className="inline-error" role="alert">{error}</p>}<button className="button button-primary login-submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in securely'} <ArrowRight size={16} /></button>{isDemoModeAllowed() && <button className="button button-secondary login-submit" type="button" onClick={() => { if (enableDemoMode()) navigate('/admin') }}>Enter Demo Mode</button>}{isDemoModeAllowed() && <small>Demo Mode is for local testing only. It uses mock data and does not access Supabase or send emails.</small>}<small>Public/student sign-in is not available. Contact the site owner if you need administrator access.</small><Link className="back-link" to="/">← Back to SOMA SMART</Link></form></main>
 }
 
+function AdminForgotPasswordPage() {
+  const [email, setEmail] = useState('')
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    setMessage('')
+    if (!supabase) { setError('Administrator login is not configured. Add the Supabase settings first.'); return }
+    setBusy(true)
+    const redirectTo = `${window.location.origin}/admin/reset-password`
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo })
+    setBusy(false)
+    if (resetError) {
+      console.error('SOMA SMART password reset request failed', resetError)
+      setError(resetError.message || 'Password reset email could not be sent. Please try again.')
+      return
+    }
+    setMessage('If an administrator account exists for this email, a password reset link has been sent. Check your inbox and spam folder.')
+  }
+
+  return <main className="login-page"><form className="login-card" onSubmit={submit}><span className="login-logo"><LockKeyhole size={21} /></span><span className="eyebrow eyebrow-dark">SOMA SMART ADMINISTRATION</span><h1>Reset your password</h1><p>Enter the email address for your administrator account. We’ll send you a secure link to set a new password.</p><label>Email address<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>{error && <p className="inline-error" role="alert">{error}</p>}{message && <p className="success-message" role="status"><Check size={16} /> {message}</p>}<button className="button button-primary login-submit" disabled={busy}>{busy ? 'Sending reset link…' : 'Send reset link'} <ArrowRight size={16} /></button><Link className="back-link" to="/admin/login">← Back to sign in</Link></form></main>
+}
+
+function AdminResetPasswordPage() {
+  const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [ready, setReady] = useState(false)
+  const [checking, setChecking] = useState(true)
+  const [isAdminUser, setIsAdminUser] = useState(false)
+  const [isRecoverySession, setIsRecoverySession] = useState(false)
+  const location = useLocation()
+
+  useEffect(() => {
+    if (!supabase) { setChecking(false); return }
+    let active = true
+    let resolved = false
+
+    const readUrlError = () => {
+      const search = new URLSearchParams(window.location.search)
+      const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+      const raw = search.get('error_description') || search.get('error') || hash.get('error_description') || hash.get('error')
+      if (!raw) return ''
+      const decoded = decodeURIComponent(raw.replace(/\+/g, ' ')).trim()
+      const code = (search.get('error_code') || hash.get('error_code') || '').toLowerCase()
+      if (code === 'otp_expired' || /expired|invalid/i.test(decoded)) {
+        return 'This password reset link is invalid or has expired. Please request a new reset link.'
+      }
+      return decoded
+    }
+
+    const hasRecoveryParams = () => {
+      const search = new URLSearchParams(window.location.search)
+      const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+      return Boolean(
+        search.get('code') ||
+        search.get('token_hash') ||
+        search.get('type') === 'recovery' ||
+        hash.get('type') === 'recovery' ||
+        hash.get('access_token') ||
+        hash.get('refresh_token')
+      )
+    }
+
+    const setFailure = (text: string, options?: { keepChecking?: boolean }) => {
+      if (!active || resolved) return
+      setError(text)
+      setReady(false)
+      setIsAdminUser(false)
+      setIsRecoverySession(false)
+      if (!options?.keepChecking) setChecking(false)
+    }
+
+    const clearUrlAuthParams = () => {
+      const currentUrl = new URL(window.location.href)
+      const keys = ['code', 'error', 'error_code', 'error_description', 'type', 'token_hash']
+      let changed = false
+      keys.forEach((key) => {
+        if (currentUrl.searchParams.has(key)) { currentUrl.searchParams.delete(key); changed = true }
+      })
+      if (changed || currentUrl.hash) {
+        window.history.replaceState({}, document.title, `${currentUrl.pathname}${currentUrl.search}`)
+      }
+    }
+
+    async function verifyAdminSession(sessionUserId: string) {
+      if (!active || resolved) return
+      const { data: profile, error: profileError } = await supabase!.from('profiles').select('role').eq('id', sessionUserId).maybeSingle()
+      if (!active || resolved) return
+      if (profileError) {
+        console.error('SOMA SMART password recovery role check failed', profileError)
+        await supabase!.auth.signOut().catch(() => undefined)
+        setFailure('Your administrator account could not be verified due to a system error. Please try the reset link again or request a new one.')
+        return
+      }
+      if (!profile) {
+        await supabase!.auth.signOut().catch(() => undefined)
+        setFailure('No administrator profile was found for this account. Password reset is only available to authorized administrators. Contact the site owner if you need access.')
+        return
+      }
+      if (profile.role !== 'admin') {
+        await supabase!.auth.signOut().catch(() => undefined)
+        setFailure('This account is not authorized to reset a password here. Only authorized administrator accounts can use password recovery.')
+        return
+      }
+      resolved = true
+      setIsAdminUser(true)
+      setIsRecoverySession(true)
+      setReady(true)
+      setError('')
+      setChecking(false)
+      // Clear callback params from the URL after a valid recovery session is established.
+      clearUrlAuthParams()
+    }
+
+    async function checkExistingSession() {
+      if (!active || resolved) return
+      const { data: { session }, error: sessionError } = await supabase!.auth.getSession()
+      if (!active || resolved) return
+      if (sessionError) {
+        console.error('SOMA SMART recovery session lookup failed', sessionError)
+        if (!expectRecovery) {
+          setFailure('The recovery session could not be verified. Please request a new password reset link.')
+        }
+        return
+      }
+      if (!session?.user) return
+      await verifyAdminSession(session.user.id)
+    }
+
+    const urlError = readUrlError()
+    if (urlError) {
+      setFailure(urlError)
+      return
+    }
+
+    const expectRecovery = hasRecoveryParams()
+
+    // With detectSessionInUrl enabled (PKCE), Supabase processes the callback URL automatically.
+    // Listen for auth events and also poll for the established session without manually exchanging the code.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (!active || resolved) return
+      if (event === 'PASSWORD_RECOVERY') {
+        if (session?.user) {
+          await verifyAdminSession(session.user.id)
+        } else {
+          await checkExistingSession()
+        }
+        return
+      }
+      if (event === 'SIGNED_IN' && session?.user && (expectRecovery || !resolved)) {
+        await verifyAdminSession(session.user.id)
+      }
+    })
+
+    void checkExistingSession()
+
+    let attempts = 0
+    const poll = window.setInterval(() => {
+      if (!active || resolved) { window.clearInterval(poll); return }
+      attempts += 1
+      void checkExistingSession()
+      if (attempts >= 12) window.clearInterval(poll)
+    }, 500)
+
+    const timeout = window.setTimeout(() => {
+      if (!active || resolved) return
+      window.clearInterval(poll)
+      if (expectRecovery) {
+        setFailure('The password reset link could not be verified. It may be invalid, expired, already used, or opened in a different browser than the one used to request the reset. Please request a new reset link.')
+      } else {
+        setFailure('No active password recovery session was found. Please open the newest link from your password reset email, or request a new reset link.')
+      }
+    }, 7000)
+
+    return () => {
+      active = false
+      window.clearInterval(poll)
+      window.clearTimeout(timeout)
+      subscription.unsubscribe()
+    }
+  }, [location.hash, location.search])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    setMessage('')
+    if (!supabase) { setError('Administrator login is not configured. Add the Supabase settings first.'); return }
+    if (password.length < 8) { setError('Password must be at least 8 characters long.'); return }
+    if (password !== confirmPassword) { setError('Passwords do not match.'); return }
+    if (!isAdminUser || !isRecoverySession) {
+      setError('A valid administrator password recovery session is required. Please request a new reset link from the sign-in page.')
+      return
+    }
+    setBusy(true)
+    const { error: updateError } = await supabase.auth.updateUser({ password })
+    if (updateError) {
+      console.error('SOMA SMART password update failed', updateError)
+      const message = updateError.message || 'Password could not be updated. Please request a new reset link.'
+      if (/session|jwt|token|auth/i.test(message)) {
+        setError('Your recovery session is missing or no longer valid. Please request a new password reset link.')
+      } else {
+        setError(message)
+      }
+      setBusy(false)
+      return
+    }
+    await supabase.auth.signOut().catch(() => undefined)
+    setMessage('Your password has been updated successfully. You can now sign in with your new password.')
+    setPassword('')
+    setConfirmPassword('')
+    setReady(false)
+    setIsAdminUser(false)
+    setIsRecoverySession(false)
+    setBusy(false)
+  }
+
+  if (!supabaseConfigured) {
+    return <main className="login-page"><div className="login-card"><span className="login-logo"><LockKeyhole size={21} /></span><h1>Reset unavailable</h1><p>Administrator login is not configured. Add the Supabase settings first.</p><Link className="back-link" to="/admin/login">← Back to sign in</Link></div></main>
+  }
+
+  return <main className="login-page"><form className="login-card" onSubmit={submit}><span className="login-logo"><LockKeyhole size={21} /></span><span className="eyebrow eyebrow-dark">SOMA SMART ADMINISTRATION</span><h1>Set a new password</h1><p>Choose a strong password for your administrator account.</p>
+    {checking && <p className="report-message" role="status"><LoaderCircle className="spinner" size={16} /> Verifying your secure reset link…</p>}
+    {!checking && ready && isRecoverySession && isAdminUser && <>
+      <label>New password<input type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={8} /></label>
+      <label>Confirm new password<input type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required minLength={8} /></label>
+    </>}
+    {!checking && error && !message && <p className="inline-error" role="alert">{error}</p>}
+    {message && <p className="success-message" role="status"><Check size={16} /> {message}</p>}
+    {!checking && ready && isRecoverySession && isAdminUser && !message && <button className="button button-primary login-submit" disabled={busy}>{busy ? 'Updating password…' : 'Update password'} <ArrowRight size={16} /></button>}
+    {message ? <Link className="button button-primary login-submit" to="/admin/login">Go to sign in <ArrowRight size={16} /></Link> : <Link className="back-link" to="/admin/forgot-password">Request a new reset link</Link>}
+    <Link className="back-link" to="/admin/login">← Back to sign in</Link>
+  </form></main>
+}
 function AdminPage() {
-  const [isAdmin, setIsAdmin] = useState<boolean | null>(supabaseConfigured ? null : false)
+  const demoActive = isDemoModeEnabled() && isDemoModeAllowed()
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(demoActive ? true : (supabaseConfigured ? null : false))
   const [resources, setResources] = useState<Resource[]>([])
   const [dashboardStats, setDashboardStats] = useState({ total_resources: 0, published_resources: 0, draft_resources: 0, total_downloads: 0, textbook_resources: 0, past_papers: 0, study_notes: 0 })
   const [reports, setReports] = useState<ResourceReport[]>([])
@@ -684,7 +928,27 @@ function AdminPage() {
   const [coverImage, setCoverImage] = useState<File | null>(null)
   const [coverPreviewUrl, setCoverPreviewUrl] = useState('')
   const [removeExistingCover, setRemoveExistingCover] = useState(false)
+  const demoFileUrlsRef = useRef<Record<string, string>>({})
+  const demoInitializedRef = useRef(false)
   const location = useLocation()
+  const navigate = useNavigate()
+
+  function applyDemoState(nextResources?: Resource[], nextCategories?: Category[], nextSubjects?: Subject[], nextReports?: ResourceReport[], nextContactMessages?: ContactMessage[], nextProfiles?: AdminProfile[]) {
+    const cats = nextCategories ?? categories
+    const res = nextResources ?? resources
+    const subs = nextSubjects ?? subjects
+    const reps = nextReports ?? reports
+    const msgs = nextContactMessages ?? contactMessages
+    const profs = nextProfiles ?? adminProfiles
+    const synced = setDemoState({ resources: res, categories: cats, subjects: subs, reports: reps, contactMessages: msgs, profiles: profs })
+    setResources(synced.resources)
+    setCategories(synced.categories)
+    setSubjects(synced.subjects)
+    setReports(synced.reports)
+    setContactMessages(synced.contactMessages)
+    setAdminProfiles(synced.profiles)
+    setDashboardStats(computeDemoStats(synced.resources))
+  }
   const availableClasses = level === academicLevels[0] ? classLevels.slice(0, 4) : classLevels.slice(4)
   const availableSubjects = subjects.filter((subject) => subject.academic_level === level && (subject.is_active || subject.id === subjectId))
   const selectedPreset = materialPresets.find((preset) => preset.id === materialPreset) ?? materialPresets[0]
@@ -706,6 +970,22 @@ function AdminPage() {
   }
 
   async function loadDashboard() {
+    if (demoActive) {
+      const state = getDemoState()
+      demoInitializedRef.current = true
+      setResources(state.resources)
+      setCategories(state.categories)
+      setSubjects(state.subjects)
+      setReports(state.reports)
+      setContactMessages(state.contactMessages)
+      setAdminProfiles(state.profiles)
+      setDashboardStats(computeDemoStats(state.resources))
+      setCurrentProfileId(DEMO_ADMIN_ID)
+      setSettingsName(state.profiles.find((profile) => profile.id === DEMO_ADMIN_ID)?.full_name ?? DEMO_ADMIN_NAME)
+      setIsAdmin(true)
+      setError('')
+      return
+    }
     if (!supabase) return
     const { data: { user }, error: userError } = await supabase.auth.getUser()
     if (userError) { console.error('SOMA SMART administrator identity lookup failed', userError); setError('Administrator access could not be verified. Please sign in again.'); setIsAdmin(false); return }
@@ -737,6 +1017,10 @@ function AdminPage() {
   }
 
   useEffect(() => {
+    if (demoActive) {
+      void loadDashboard()
+      return
+    }
     if (!supabase) return
     void supabase.auth.getSession().then(({ error: sessionError }) => {
       if (sessionError) {
@@ -747,13 +1031,23 @@ function AdminPage() {
       }
       return loadDashboard()
     })
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(() => { void loadDashboard() })
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        navigate('/admin/reset-password', { replace: true })
+        return
+      }
+      void loadDashboard()
+    })
     return () => subscription.unsubscribe()
   }, [])
 
   useEffect(() => () => {
     if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl)
   }, [coverPreviewUrl])
+
+  useEffect(() => () => {
+    Object.values(demoFileUrlsRef.current).forEach((url) => URL.revokeObjectURL(url))
+  }, [])
 
   useEffect(() => {
     if (!isAdmin) return
@@ -776,27 +1070,109 @@ function AdminPage() {
     if (uploadControllerRef.current) return
     setError('')
     setMessage('')
-    if (!supabase) { setError('Supabase is not configured.'); return }
+    if (!demoActive && !supabase) { setError('Supabase is not configured.'); return }
     if (!editingResource && !file) { setError('Choose a PDF, DOCX or PPTX document to upload.'); return }
     if (file && file.size > maxUploadBytes) { setError('The selected document is larger than the 50 MB limit.'); return }
     const controller = new AbortController()
     uploadControllerRef.current = controller
     setBusy(true)
     setUploadProgress({ percent: 0, status: 'Preparing upload…' })
-    const options = { signal: controller.signal, onProgress: setUploadProgress }
     try {
-      const details = {
-        title, description, categoryId, subjectId, academicLevel: level,
-        classLevel, academicYear: year ? Number(year) : null, author, publisher,
-        keywords: keywords.split(',').map((keyword) => keyword.trim()).filter(Boolean), published,
-      }
-      if (editingResource) {
-        await updateResource(editingResource, { ...details, file: file ?? undefined, coverImage, removeCover: removeExistingCover }, options)
-        setMessage(`“${title}” was updated successfully.`)
+      if (demoActive) {
+        const steps = [
+          { percent: 25, status: 'Validating demo document…' },
+          { percent: 55, status: file ? 'Uploading demo document (local only)…' : 'Keeping current demo document…' },
+          { percent: 80, status: coverImage ? 'Processing demo cover image (local only)…' : 'Processing resource details…' },
+          { percent: 97, status: 'Saving demo resource details…' },
+        ]
+        for (const step of steps) {
+          if (controller.signal.aborted) throw new DOMException('Upload canceled.', 'AbortError')
+          await new Promise((resolve) => window.setTimeout(resolve, 180))
+          setUploadProgress(step)
+        }
+        const keywordsList = keywords.split(',').map((keyword) => keyword.trim()).filter(Boolean)
+        const category = categories.find((entry) => entry.id === categoryId)
+        const subject = subjects.find((entry) => entry.id === subjectId)
+        const extension = (file?.name.split('.').pop()?.toLowerCase() || editingResource?.file_format || 'pdf') as string
+        const timestamp = new Date().toISOString()
+        if (editingResource) {
+          const updated: Resource = {
+            ...editingResource,
+            title: title.trim(),
+            description: description.trim() || null,
+            keywords: keywordsList,
+            category_id: categoryId,
+            subject_id: subjectId || null,
+            academic_level: level,
+            class_level: classLevel,
+            academic_year: year ? Number(year) : null,
+            author: author.trim() || null,
+            publisher: publisher.trim() || null,
+            cover_image_path: coverImage ? `demo/covers/${editingResource.id}.jpg` : removeExistingCover ? null : editingResource.cover_image_path,
+            file_path: file ? `demo/${editingResource.id}.${extension}` : editingResource.file_path,
+            file_format: extension,
+            file_size: file?.size ?? editingResource.file_size,
+            status: published ? 'published' : 'draft',
+            modified_by: DEMO_ADMIN_ID,
+            updated_at: timestamp,
+            categories: category ? { name: category.name } : editingResource.categories,
+            subjects: subject ? { name: subject.name } : subjectId ? editingResource.subjects : null,
+          }
+          if (file) {
+            const old = demoFileUrlsRef.current[updated.id]
+            if (old) { URL.revokeObjectURL(old); delete demoFileUrlsRef.current[updated.id] }
+          }
+          const nextResources = resources.map((entry) => entry.id === updated.id ? updated : entry)
+          applyDemoState(nextResources, categories, subjects, reports, contactMessages, adminProfiles)
+          setMessage(`"${updated.title}" was updated in demo mode (local only).`)
+        } else {
+          if (!file) throw new Error('Choose a document to upload.')
+          const resourceId = `demo-res-${Date.now()}`
+          const created: Resource = {
+            id: resourceId,
+            title: title.trim(),
+            description: description.trim() || null,
+            keywords: keywordsList,
+            category_id: categoryId,
+            subject_id: subjectId || null,
+            academic_level: level,
+            class_level: classLevel,
+            academic_year: year ? Number(year) : null,
+            author: author.trim() || null,
+            publisher: publisher.trim() || null,
+            cover_image_path: coverImage ? `demo/covers/${resourceId}.jpg` : null,
+            file_path: `demo/${resourceId}.${extension}`,
+            file_format: extension,
+            file_size: file.size,
+            status: published ? 'published' : 'draft',
+            download_count: 0,
+            uploaded_by: DEMO_ADMIN_ID,
+            modified_by: null,
+            created_at: timestamp,
+            updated_at: timestamp,
+            categories: category ? { name: category.name } : null,
+            subjects: subject ? { name: subject.name } : null,
+          }
+          const nextResources = [created, ...resources]
+          applyDemoState(nextResources, categories, subjects, reports, contactMessages, adminProfiles)
+          setMessage(`"${created.title}" was added in demo mode (local only). No files were uploaded to Supabase.`)
+        }
       } else {
-        if (!file) throw new Error('Choose a document to upload.')
-        const result = await addResource({ ...details, file, coverImage }, options)
-        setMessage(`“${result.title}” was uploaded successfully.`)
+        const options = { signal: controller.signal, onProgress: setUploadProgress }
+        const details = {
+          title, description, categoryId, subjectId, academicLevel: level,
+          classLevel, academicYear: year ? Number(year) : null, author, publisher,
+          keywords: keywords.split(',').map((keyword) => keyword.trim()).filter(Boolean), published,
+        }
+        if (editingResource) {
+          await updateResource(editingResource, { ...details, file: file ?? undefined, coverImage, removeCover: removeExistingCover }, options)
+          setMessage(`"${title}" was updated successfully.`)
+        } else {
+          if (!file) throw new Error('Choose a document to upload.')
+          const result = await addResource({ ...details, file, coverImage }, options)
+          setMessage(`"${result.title}" was uploaded successfully.`)
+        }
+        await loadDashboard()
       }
       setUploadProgress({ percent: 100, status: 'Upload complete.' })
       setEditingResource(null)
@@ -805,7 +1181,6 @@ function AdminPage() {
       if (input) input.value = ''
       const coverInput = document.getElementById('cover-file') as HTMLInputElement | null
       if (coverInput) coverInput.value = ''
-      await loadDashboard()
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === 'AbortError') setMessage('Upload canceled. No resource was published.')
       else setError(readableError(cause))
@@ -890,18 +1265,32 @@ function AdminPage() {
   async function togglePublished(resource: Resource) {
     try {
       setError('')
+      if (demoActive) {
+        const nextResources = resources.map((entry) => entry.id === resource.id ? { ...entry, status: entry.status === 'published' ? 'draft' : 'published', updated_at: new Date().toISOString() } as Resource : entry)
+        applyDemoState(nextResources, categories, subjects, reports, contactMessages, adminProfiles)
+        setMessage(`"${resource.title}" is now ${resource.status === 'published' ? 'a draft' : 'published'} (demo).`)
+        return
+      }
       await setResourcePublished(resource.id, resource.status !== 'published')
       await loadDashboard()
     } catch (cause) { setError(readableError(cause)) }
   }
 
   async function remove(resource: Resource) {
-    if (!window.confirm(`Permanently delete “${resource.title}” and its stored files? This cannot be undone.`)) return
+    if (!window.confirm(`Permanently delete "${resource.title}" and its stored files? This cannot be undone.`)) return
     try {
       setError('')
+      if (demoActive) {
+        const url = demoFileUrlsRef.current[resource.id]
+        if (url) { URL.revokeObjectURL(url); delete demoFileUrlsRef.current[resource.id] }
+        const nextResources = resources.filter((entry) => entry.id !== resource.id)
+        applyDemoState(nextResources, categories, subjects, reports, contactMessages, adminProfiles)
+        setMessage(`"${resource.title}" was deleted from demo data.`)
+        return
+      }
       await deleteResource(resource)
       setResources((current) => current.filter((entry) => entry.id !== resource.id))
-      setMessage(`“${resource.title}” was deleted.`)
+      setMessage(`"${resource.title}" was deleted.`)
     } catch (cause) { setError(readableError(cause)) }
   }
 
@@ -910,29 +1299,49 @@ function AdminPage() {
     setManagementBusy(true)
     setError('')
     try {
-      await createCategory(categoryName, categoryDescription)
-      setCategoryName('')
-      setCategoryDescription('')
-      await loadDashboard()
-      setMessage('Category added.')
+      if (demoActive) {
+        const next: Category = { id: `demo-cat-${Date.now()}`, name: categoryName.trim(), description: categoryDescription.trim() || null, icon: 'book-open', is_active: true, created_at: new Date().toISOString(), resource_count: 0 }
+        applyDemoState(resources, [...categories, next], subjects, reports, contactMessages, adminProfiles)
+        setCategoryName(''); setCategoryDescription(''); setMessage('Category added (demo).')
+      } else {
+        await createCategory(categoryName, categoryDescription)
+        setCategoryName(''); setCategoryDescription('')
+        await loadDashboard()
+        setMessage('Category added.')
+      }
     } catch (cause) { setError(readableError(cause)) }
     finally { setManagementBusy(false) }
   }
 
   async function removeCategoryEntry(category: Category) {
-    if (!window.confirm(`Remove the “${category.name}” category? Categories assigned to resources cannot be removed.`)) return
+    if (!window.confirm(`Remove the "${category.name}" category? Categories assigned to resources cannot be removed.`)) return
     try {
+      if (demoActive) {
+        if (resources.some((resource) => resource.category_id === category.id)) {
+          setError('This category is assigned to one or more demo resources and cannot be removed.')
+          return
+        }
+        applyDemoState(resources, categories.filter((entry) => entry.id !== category.id), subjects, reports, contactMessages, adminProfiles)
+        setMessage(`"${category.name}" category removed (demo).`)
+        return
+      }
       await removeCategory(category.id)
       await loadDashboard()
-      setMessage(`“${category.name}” category removed.`)
+      setMessage(`"${category.name}" category removed.`)
     } catch (cause) { setError(readableError(cause)) }
   }
 
   async function toggleCategory(category: Category) {
     try {
+      if (demoActive) {
+        const nextCategories = categories.map((entry) => entry.id === category.id ? { ...entry, is_active: !entry.is_active } : entry)
+        applyDemoState(resources, nextCategories, subjects, reports, contactMessages, adminProfiles)
+        setMessage(`"${category.name}" ${category.is_active ? 'deactivated' : 'activated'} (demo).`)
+        return
+      }
       await setCategoryActive(category.id, !category.is_active)
       await loadDashboard()
-      setMessage(`“${category.name}” ${category.is_active ? 'deactivated' : 'activated'}.`)
+      setMessage(`"${category.name}" ${category.is_active ? 'deactivated' : 'activated'}.`)
     } catch (cause) { setError(readableError(cause)) }
   }
 
@@ -941,16 +1350,28 @@ function AdminPage() {
     setManagementBusy(true)
     setError('')
     try {
-      await createSubject(subjectName, subjectLevel)
-      setSubjectName('')
-      await loadDashboard()
-      setMessage('Subject added.')
+      if (demoActive) {
+        const next: Subject = { id: `demo-sub-${Date.now()}`, name: subjectName.trim(), academic_level: subjectLevel, is_active: true }
+        applyDemoState(resources, categories, [...subjects, next], reports, contactMessages, adminProfiles)
+        setSubjectName(''); setMessage('Subject added (demo).')
+      } else {
+        await createSubject(subjectName, subjectLevel)
+        setSubjectName('')
+        await loadDashboard()
+        setMessage('Subject added.')
+      }
     } catch (cause) { setError(readableError(cause)) }
     finally { setManagementBusy(false) }
   }
 
   async function toggleSubject(subject: Subject) {
     try {
+      if (demoActive) {
+        const nextSubjects = subjects.map((entry) => entry.id === subject.id ? { ...entry, is_active: !entry.is_active } : entry)
+        applyDemoState(resources, categories, nextSubjects, reports, contactMessages, adminProfiles)
+        setMessage(`"${subject.name}" ${subject.is_active ? 'deactivated' : 'activated'} (demo).`)
+        return
+      }
       await setSubjectActive(subject.id, !subject.is_active)
       await loadDashboard()
     } catch (cause) { setError(readableError(cause)) }
@@ -958,6 +1379,10 @@ function AdminPage() {
 
   async function changeReportStatus(report: ResourceReport, status: ResourceReport['status']) {
     try {
+      if (demoActive) {
+        applyDemoState(resources, categories, subjects, reports.map((item) => item.id === report.id ? { ...item, status } : item), contactMessages, adminProfiles)
+        return
+      }
       await setReportStatus(report.id, status)
       setReports((current) => current.map((item) => item.id === report.id ? { ...item, status } : item))
     } catch (cause) { setError(readableError(cause)) }
@@ -965,6 +1390,10 @@ function AdminPage() {
 
   async function changeContactStatus(contact: ContactMessage, status: ContactMessage['status']) {
     try {
+      if (demoActive) {
+        applyDemoState(resources, categories, subjects, reports, contactMessages.map((item) => item.id === contact.id ? { ...item, status } : item), adminProfiles)
+        return
+      }
       await setContactMessageStatus(contact.id, status)
       setContactMessages((current) => current.map((item) => item.id === contact.id ? { ...item, status } : item))
     } catch (cause) { setError(readableError(cause)) }
@@ -997,6 +1426,11 @@ function AdminPage() {
     const nextRole = profile.role === 'admin' ? 'student' : 'admin'
     if (!window.confirm(`${nextRole === 'admin' ? 'Grant administrator access to' : 'Remove administrator access from'} ${profile.full_name || profile.id}?`)) return
     try {
+      if (demoActive) {
+        applyDemoState(resources, categories, subjects, reports, contactMessages, adminProfiles.map((item) => item.id === profile.id ? { ...item, role: nextRole } : item))
+        setMessage(`Account role changed to ${nextRole} (demo only, no real access granted).`)
+        return
+      }
       await setProfileRole(profile.id, nextRole)
       setAdminProfiles((current) => current.map((item) => item.id === profile.id ? { ...item, role: nextRole } : item))
       setMessage(`Account role changed to ${nextRole}.`)
@@ -1006,12 +1440,26 @@ function AdminPage() {
   async function saveSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     try {
+      if (demoActive) {
+        setSettingsName(settingsName.trim())
+        applyDemoState(resources, categories, subjects, reports, contactMessages, adminProfiles.map((item) => item.id === currentProfileId ? { ...item, full_name: settingsName.trim() } : item))
+        setMessage('Demo administrator profile updated locally.')
+        return
+      }
       await setAdminProfileName(settingsName)
       setMessage('Your administrator profile was updated.')
     } catch (cause) { setError(readableError(cause)) }
   }
-
   async function signOut() {
+    if (demoActive) {
+      disableDemoMode()
+      resetDemoState()
+      Object.values(demoFileUrlsRef.current).forEach((url) => URL.revokeObjectURL(url))
+      demoFileUrlsRef.current = {}
+      demoInitializedRef.current = false
+      navigate('/admin/login', { replace: true })
+      return
+    }
     if (!supabase) return
     const { error: signOutError } = await supabase.auth.signOut()
     if (signOutError) { console.error('SOMA SMART administrator sign-out failed', signOutError); setError('Sign out failed. Please try again.') }
@@ -1025,9 +1473,10 @@ function AdminPage() {
     return text.includes(managementQuery.trim().toLowerCase())
   })
   return <main className="admin-page">
-    <aside className="admin-sidebar"><Link className="brand" to="/"><span className="brand-mark"><BookOpenCheck size={23} /></span><span className="brand-copy"><strong>SOMA<span>SMART</span></strong><small>ADMINISTRATION</small></span></Link><span className="admin-nav-label">WORKSPACE</span><a className="admin-nav active" href="#overview"><LibraryBig size={17} /> Dashboard</a><a className="admin-nav" href="#upload"><Upload size={17} /> Upload resource</a><a className="admin-nav" href="#manage"><BookOpen size={17} /> Manage resources</a><a className="admin-nav" href="#manage-taxonomy"><Layers3 size={17} /> Categories & subjects</a><a className="admin-nav" href="#reports"><Flag size={17} /> Reports</a><a className="admin-nav" href="#messages"><CircleHelp size={17} /> Contact messages</a><a className="admin-nav" href="#administrators"><ShieldCheck size={17} /> Administrators</a><a className="admin-nav" href="#settings"><LockKeyhole size={17} /> Settings</a><button className="admin-nav admin-logout" type="button" onClick={signOut}><X size={17} /> Logout</button><span className="admin-sidebar-bottom"><ShieldCheck size={16} /> Authorized administrators only</span></aside>
+    <aside className="admin-sidebar"><Link className="brand" to="/"><span className="brand-mark"><BookOpenCheck size={23} /></span><span className="brand-copy"><strong>SOMA<span>SMART</span></strong><small>ADMINISTRATION</small></span></Link><span className="admin-nav-label">WORKSPACE</span><a className="admin-nav active" href="#overview"><LibraryBig size={17} /> Dashboard</a><a className="admin-nav" href="#upload"><Upload size={17} /> Upload resource</a><a className="admin-nav" href="#manage"><BookOpen size={17} /> Manage resources</a><a className="admin-nav" href="#manage-taxonomy"><Layers3 size={17} /> Categories & subjects</a><a className="admin-nav" href="#reports"><Flag size={17} /> Reports</a><a className="admin-nav" href="#messages"><CircleHelp size={17} /> Contact messages</a><a className="admin-nav" href="#administrators"><ShieldCheck size={17} /> Administrators</a><a className="admin-nav" href="#settings"><LockKeyhole size={17} /> Settings</a><button className="admin-nav admin-logout" type="button" onClick={signOut}><X size={17} /> {demoActive ? 'Logout Demo' : 'Logout'}</button><span className="admin-sidebar-bottom"><ShieldCheck size={16} /> {demoActive ? 'Local demo session' : 'Authorized administrators only'}</span></aside>
     <section className="admin-main">
-      <header className="admin-topbar"><div><span className="eyebrow eyebrow-dark">SOMA SMART / ADMIN</span><h1>Library overview</h1></div><button className="button button-secondary" type="button" onClick={signOut}>Sign out</button></header>
+      {demoActive && <div className="demo-mode-banner" role="status"><strong>DEMO MODE — LOCAL TESTING ONLY</strong><span>Mock data only. No Supabase access, no real uploads/deletes/publishes, and no emails are sent.</span></div>}
+      <header className="admin-topbar"><div><span className="eyebrow eyebrow-dark">SOMA SMART / ADMIN</span><h1>Library overview</h1></div><button className="button button-secondary" type="button" onClick={signOut}>{demoActive ? 'Logout Demo' : 'Sign out'}</button></header>
       {error && <p className="inline-error" role="alert">{error}</p>}{message && <p className="success-message" role="status"><Check size={16} /> {message}</p>}
       <div className="admin-stats" id="overview"><div><span><LibraryBig size={17} /></span><small>Total resources</small><strong>{dashboardStats.total_resources.toLocaleString()}</strong></div><div><span><Check size={17} /></span><small>Published</small><strong>{dashboardStats.published_resources.toLocaleString()}</strong></div><div><span><FileText size={17} /></span><small>Drafts</small><strong>{dashboardStats.draft_resources.toLocaleString()}</strong></div><div><span><ArrowDownToLine size={17} /></span><small>Total downloads</small><strong>{dashboardStats.total_downloads.toLocaleString()}</strong></div><div><span><BookOpen size={17} /></span><small>Textbooks</small><strong>{dashboardStats.textbook_resources.toLocaleString()}</strong></div><div><span><FileText size={17} /></span><small>Past papers</small><strong>{dashboardStats.past_papers.toLocaleString()}</strong></div><div><span><BookText size={17} /></span><small>Study notes</small><strong>{dashboardStats.study_notes.toLocaleString()}</strong></div></div>
       <div className="admin-columns">
@@ -1082,5 +1531,5 @@ function AdminPage() {
 export default function App() {
   const { pathname } = useLocation()
   const isAdminRoute = pathname.startsWith('/admin')
-  return <>{!isAdminRoute && <Header />}<Routes><Route path="/" element={<HomePage />} /><Route path="/library" element={<LibraryPage />} /><Route path="/resources/:id" element={<ResourcePage />} /><Route path="/about" element={<AboutPage />} /><Route path="/contact" element={<ContactPage />} /><Route path="/privacy" element={<PrivacyPage />} /><Route path="/terms" element={<TermsPage />} /><Route path="/admin/login" element={<AdminLoginPage />} /><Route path="/admin" element={<AdminPage />} /><Route path="*" element={<main className="center-state"><h1>Page not found.</h1><Link className="button button-primary" to="/">Return home <ArrowRight size={16} /></Link></main>} /></Routes>{!isAdminRoute && <Footer />}</>
+  return <>{!isAdminRoute && <Header />}<Routes><Route path="/" element={<HomePage />} /><Route path="/library" element={<LibraryPage />} /><Route path="/resources/:id" element={<ResourcePage />} /><Route path="/about" element={<AboutPage />} /><Route path="/contact" element={<ContactPage />} /><Route path="/privacy" element={<PrivacyPage />} /><Route path="/terms" element={<TermsPage />} /><Route path="/admin/login" element={<AdminLoginPage />} /><Route path="/admin/forgot-password" element={<AdminForgotPasswordPage />} /><Route path="/admin/reset-password" element={<AdminResetPasswordPage />} /><Route path="/admin" element={<AdminPage />} /><Route path="*" element={<main className="center-state"><h1>Page not found.</h1><Link className="button button-primary" to="/">Return home <ArrowRight size={16} /></Link></main>} /></Routes>{!isAdminRoute && <Footer />}</>
 }
