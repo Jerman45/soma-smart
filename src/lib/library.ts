@@ -2,6 +2,40 @@ import { supabase } from './supabase'
 import type { Database } from './database.types'
 import { isDemoModeEnabled } from './demo'
 import { getDemoFileUrl, getDemoState, getDemoStats, setDemoState } from './demoStore'
+import { isAppwriteModeEnabled } from './appwriteConfig'
+import { appwriteAccount } from './appwrite'
+import {
+  getAppwriteCategories,
+  getAppwriteSubjects,
+  getAppwriteResources,
+  getAppwriteResource,
+  getAppwriteFileViewUrl,
+  appwriteDownloadResourceFile,
+  appwriteUploadFile,
+  appwriteVerifyAdminMembership,
+  getAppwriteDashboardStats,
+  getAppwriteAdminProfiles,
+  appwriteAddResource,
+  appwriteUpdateResource,
+  appwriteSetResourcePublished,
+  appwriteDeleteResource,
+} from './appwriteLibrary'
+
+export { appwriteVerifyAdminMembership, appwriteGetCurrentUser } from './appwriteLibrary'
+import {
+  pfCreateReport,
+  pfSubmitContactMessage,
+  pfTrackDownload,
+  pfGetReports,
+  pfSetReportStatus,
+  pfGetContactMessages,
+  pfSetContactMessageStatus,
+  pfCreateCategory,
+  pfToggleCategoryActive,
+  pfRemoveCategory,
+  pfCreateSubject,
+  pfToggleSubjectActive,
+} from './appwriteFunctions'
 
 type ProfileRow = Database['public']['Tables']['profiles']['Row']
 type CategoryRow = Database['public']['Tables']['categories']['Row']
@@ -57,6 +91,7 @@ export async function getCategories(includeInactive = false): Promise<Category[]
     const list = includeInactive ? categories : categories.filter((category) => category.is_active)
     return [...list].sort((a, b) => a.name.localeCompare(b.name))
   }
+  if (isAppwriteModeEnabled()) return getAppwriteCategories(includeInactive)
   let query = client().from('categories').select('id,name,description,icon,is_active,created_at,resources(count)').order('name')
   if (!includeInactive) query = query.eq('is_active', true)
   const { data, error } = await query
@@ -73,6 +108,7 @@ export async function getSubjects(includeInactive = false): Promise<Subject[]> {
     const list = includeInactive ? subjects : subjects.filter((subject) => subject.is_active)
     return [...list].sort((a, b) => a.name.localeCompare(b.name))
   }
+  if (isAppwriteModeEnabled()) return getAppwriteSubjects(includeInactive)
   let query = client().from('subjects').select('id,name,academic_level,is_active').order('name')
   if (!includeInactive) query = query.eq('is_active', true)
   const { data, error } = await query
@@ -108,6 +144,7 @@ export async function getResources(filters: ResourceFilters = {}): Promise<{ ite
     const start = page * pageSize
     return { items: items.slice(start, start + pageSize), count }
   }
+  if (isAppwriteModeEnabled()) return getAppwriteResources(filters)
   let query = client().from('resources').select('*,categories!inner(name),subjects(name)', { count: 'exact' })
   if (!filters.includeUnpublished) query = query.eq('status', 'published')
   if (filters.q) {
@@ -141,6 +178,7 @@ export async function getResource(id: string): Promise<Resource | null> {
     const resource = getDemoState().resources.find((entry) => entry.id === id && entry.status === 'published')
     return resource ?? null
   }
+  if (isAppwriteModeEnabled()) return getAppwriteResource(id)
   const { data, error } = await client().from('resources').select('*,categories!inner(name),subjects(name)').eq('id', id).eq('status', 'published').maybeSingle()
   if (error) failRequest('This resource could not be opened. Please try again.', error)
   return data as Resource | null
@@ -152,6 +190,7 @@ export async function getSignedFileUrl(path: string): Promise<string> {
     if (!resource) throw new Error('This demo document could not be opened.')
     return getDemoFileUrl(resource.id, resource.title)
   }
+  if (isAppwriteModeEnabled()) return getAppwriteFileViewUrl(path)
   const { data, error } = await client().storage.from('documents').createSignedUrl(path, 3600)
   if (error) failRequest('This document could not be opened. Please try again later.', error)
   return data.signedUrl
@@ -161,6 +200,7 @@ export async function getSignedCoverUrl(path: string): Promise<string> {
   if (isDemoModeEnabled()) {
     throw new Error('Demo covers are not available.')
   }
+  if (isAppwriteModeEnabled()) return getAppwriteFileViewUrl(path)
   const { data, error } = await client().storage.from('covers').createSignedUrl(path, 3600)
   if (error) failRequest('This cover image could not be opened. Please try again later.', error)
   return data.signedUrl
@@ -172,11 +212,19 @@ export async function recordDownload(resourceId: string): Promise<void> {
     setDemoState({ resources: state.resources.map((resource) => resource.id === resourceId ? { ...resource, download_count: resource.download_count + 1 } : resource) })
     return
   }
+  if (isAppwriteModeEnabled()) {
+    const result = await pfTrackDownload(resourceId)
+    if (!result.ok) {
+      console.error('SOMA SMART download tracking failed', result.error)
+    }
+    return
+  }
   const { error } = await client().rpc('record_download', { resource_uuid: resourceId })
   if (error) failRequest('This download could not be recorded. Please try again.', error)
 }
 
 export async function downloadResourceFile(resource: Pick<Resource, 'id' | 'file_path' | 'title'>): Promise<boolean> {
+  if (isAppwriteModeEnabled()) return appwriteDownloadResourceFile(resource)
   const signedUrl = await getSignedFileUrl(resource.file_path)
   const response = await fetch(signedUrl)
   if (!response.ok) throw new Error('The document could not be downloaded. Please try again.')
@@ -202,6 +250,7 @@ export async function downloadResourceFile(resource: Pick<Resource, 'id' | 'file
 
 export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
   if (isDemoModeEnabled()) return getDemoStats()
+  if (isAppwriteModeEnabled()) return getAppwriteDashboardStats()
   const { data, error } = await client().rpc('admin_dashboard_stats_v2')
   if (error) failRequest('Dashboard statistics could not be loaded. Please try again.', error)
   if (!data[0]) throw new Error('Dashboard statistics are unavailable. Sign in again.')
@@ -210,23 +259,47 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
 
 export async function getAdminProfiles(): Promise<AdminProfile[]> {
   if (isDemoModeEnabled()) return [...getDemoState().profiles]
+  if (isAppwriteModeEnabled()) return getAppwriteAdminProfiles()
   const { data, error } = await client().from('profiles').select('id,full_name,role,created_at').order('created_at', { ascending: true })
   if (error) failRequest('Administrator accounts could not be loaded. Please try again.', error)
   return data
 }
 
 export async function setProfileRole(id: string, role: 'student' | 'admin'): Promise<void> {
+  if (isDemoModeEnabled()) {
+    const state = getDemoState()
+    setDemoState({ profiles: state.profiles.map((item) => item.id === id ? { ...item, role } : item) })
+    return
+  }
+  if (isAppwriteModeEnabled()) {
+    throw new Error('Profile role changes require Appwrite Functions (Stage 3). Not yet implemented.')
+  }
   const { error } = await client().rpc('set_profile_role', { profile_uuid: id, new_role: role })
   if (error) failRequest('The account role could not be changed. Please try again.', error)
 }
 
 export async function setAdminProfileName(name: string): Promise<void> {
+  if (isDemoModeEnabled()) {
+    const state = getDemoState()
+    setDemoState({ profiles: state.profiles.map((item) => item.id === state.profiles.find((p) => p.full_name === name)?.id ? { ...item, full_name: name.trim() } : item) })
+    return
+  }
+  if (isAppwriteModeEnabled()) {
+    throw new Error('Profile name changes require Appwrite Functions (Stage 3). Not yet implemented.')
+  }
   const { error } = await client().rpc('set_admin_profile_name', { new_full_name: name.trim() })
   if (error) failRequest('Your profile name could not be updated. Please try again.', error)
 }
 
 export async function getReports(): Promise<ResourceReport[]> {
   if (isDemoModeEnabled()) return [...getDemoState().reports]
+  if (isAppwriteModeEnabled()) {
+    const result = await pfGetReports()
+    if (!result.ok) {
+      throw new Error(result.error || 'Resource reports could not be loaded.')
+    }
+    return result.data?.reports ?? []
+  }
   const { data, error } = await client().from('reports').select('*,resources(title)').order('created_at', { ascending: false }).limit(100)
   if (error) failRequest('Resource reports could not be loaded. Please try again.', error)
   return data as ResourceReport[]
@@ -239,6 +312,13 @@ export async function createReport(resourceId: string, reason: string, descripti
     setDemoState({ reports: [{ id: `demo-report-${Date.now()}`, resource_id: resourceId, reason: reason.trim(), description: description.trim() || null, status: 'open', created_at: new Date().toISOString(), resources: resource ? { title: resource.title } : null }, ...state.reports] })
     return
   }
+  if (isAppwriteModeEnabled()) {
+    const result = await pfCreateReport(resourceId, reason, description)
+    if (!result.ok) {
+      throw new Error(result.error || 'Your report could not be submitted.')
+    }
+    return
+  }
   const { error } = await client().rpc('submit_resource_report', {
     resource_uuid: resourceId,
     report_reason: reason.trim(),
@@ -248,6 +328,16 @@ export async function createReport(resourceId: string, reason: string, descripti
 }
 
 export async function setReportStatus(id: string, status: ReportRow['status']): Promise<void> {
+  if (isDemoModeEnabled()) {
+    return
+  }
+  if (isAppwriteModeEnabled()) {
+    const result = await pfSetReportStatus(id, status)
+    if (!result.ok) {
+      throw new Error(result.error || 'The report status could not be changed.')
+    }
+    return
+  }
   const { error } = await client().from('reports').update({ status }).eq('id', id)
   if (error) failRequest('The report status could not be changed. Please try again.', error)
 }
@@ -263,6 +353,13 @@ export async function submitContactMessage(input: {
     setDemoState({ contactMessages: [{ id: `demo-msg-${Date.now()}`, full_name: input.fullName.trim(), email: input.email.trim(), subject: input.subject.trim(), message: input.message.trim(), status: 'new', created_at: new Date().toISOString() }, ...state.contactMessages] })
     return
   }
+  if (isAppwriteModeEnabled()) {
+    const result = await pfSubmitContactMessage(input)
+    if (!result.ok) {
+      throw new Error(result.error || 'Your message could not be submitted.')
+    }
+    return
+  }
   const { error } = await client().rpc('submit_contact_message', {
     sender_name: input.fullName.trim(),
     sender_email: input.email.trim(),
@@ -274,12 +371,29 @@ export async function submitContactMessage(input: {
 
 export async function getContactMessages(): Promise<ContactMessage[]> {
   if (isDemoModeEnabled()) return [...getDemoState().contactMessages]
+  if (isAppwriteModeEnabled()) {
+    const result = await pfGetContactMessages()
+    if (!result.ok) {
+      throw new Error(result.error || 'Contact messages could not be loaded.')
+    }
+    return result.data?.messages ?? []
+  }
   const { data, error } = await client().from('contact_messages').select('*').order('created_at', { ascending: false }).limit(100)
   if (error) failRequest('Contact messages could not be loaded. Please try again.', error)
   return data
 }
 
 export async function setContactMessageStatus(id: string, status: ContactMessage['status']): Promise<void> {
+  if (isDemoModeEnabled()) {
+    return
+  }
+  if (isAppwriteModeEnabled()) {
+    const result = await pfSetContactMessageStatus(id, status)
+    if (!result.ok) {
+      throw new Error(result.error || 'The contact message status could not be changed.')
+    }
+    return
+  }
   const { error } = await client().rpc('set_contact_message_status', { message_uuid: id, new_status: status })
   if (error) failRequest('The contact message status could not be changed. Please try again.', error)
 }
@@ -448,6 +562,33 @@ export async function addResource(input: {
   classLevel: string; academicYear: number | null; author: string; publisher: string; keywords: string[]
   file: File; coverImage?: File | null; published: boolean
 }, options: UploadOptions): Promise<{ title: string }> {
+  if (isDemoModeEnabled()) {
+    // Demo mode handled in App.tsx applyDemoState
+    return { title: input.title.trim() }
+  }
+  if (isAppwriteModeEnabled()) {
+    const awUser = await appwriteAccount!.get()
+    if (!awUser) throw new Error('Your administrator session has expired. Sign in again.')
+    const isAdmin = await appwriteVerifyAdminMembership()
+    if (!isAdmin) throw new Error('Access denied. Only authorized administrators can upload resources.')
+    const onProgress = (percent: number) => options.onProgress({ percent, status: 'Uploading…' })
+    const docFile = await appwriteUploadFile(input.file, input.published ? 'published' : 'draft', onProgress)
+    let coverId: string | null = null
+    if (input.coverImage) {
+      const covFile = await appwriteUploadFile(input.coverImage, input.published ? 'published' : 'draft', onProgress)
+      coverId = covFile.fileId
+    }
+    await appwriteAddResource({
+      title: input.title, description: input.description, categoryId: input.categoryId, subjectId: input.subjectId,
+      academicLevel: input.academicLevel, classLevel: input.classLevel, academicYear: input.academicYear,
+      author: input.author, publisher: input.publisher, keywords: input.keywords,
+      fileId: docFile.fileId, coverFileId: coverId, published: input.published,
+      fileFormat: input.file.name.split('.').pop()?.toLowerCase() ?? 'pdf',
+      fileSize: input.file.size,
+    }, awUser.$id)
+    options.onProgress({ percent: 97, status: 'Saving resource details.' })
+    return { title: input.title.trim() }
+  }
   const database = client()
   const { data: { user }, error: userError } = await database.auth.getUser()
   if (userError) failRequest('Your administrator session could not be verified. Sign in again.', userError)
@@ -529,6 +670,38 @@ export async function updateResource(resource: Resource, input: {
   classLevel: string; academicYear: number | null; author: string; publisher: string; keywords: string[]
   published: boolean; file?: File; coverImage?: File | null; removeCover?: boolean
 }, options: UploadOptions): Promise<void> {
+  if (isDemoModeEnabled()) {
+    // Demo mode handled in App.tsx applyDemoState
+    return
+  }
+  if (isAppwriteModeEnabled()) {
+    const awUser = await appwriteAccount!.get()
+    if (!awUser) throw new Error('Your administrator session has expired. Sign in again.')
+    const isAdmin = await appwriteVerifyAdminMembership()
+    if (!isAdmin) throw new Error('Access denied. Only authorized administrators can update resources.')
+    let newFileId: string | undefined
+    let newCoverId: string | undefined
+    const onProgress = (percent: number) => options.onProgress({ percent, status: 'Uploading…' })
+    if (input.file) {
+      const docFile = await appwriteUploadFile(input.file, input.published ? 'published' : 'draft', onProgress)
+      newFileId = docFile.fileId
+    }
+    if (input.coverImage) {
+      const covFile = await appwriteUploadFile(input.coverImage, input.published ? 'published' : 'draft', onProgress)
+      newCoverId = covFile.fileId
+    }
+    await appwriteUpdateResource({
+      id: resource.id,
+      title: input.title, description: input.description, categoryId: input.categoryId, subjectId: input.subjectId,
+      academicLevel: input.academicLevel, classLevel: input.classLevel, academicYear: input.academicYear,
+      author: input.author, publisher: input.publisher, keywords: input.keywords,
+      fileId: newFileId, coverFileId: input.removeCover ? null : newCoverId, published: input.published,
+      fileFormat: input.file?.name.split('.').pop()?.toLowerCase(),
+      fileSize: input.file?.size,
+    }, awUser.$id)
+    options.onProgress({ percent: 97, status: 'Saving resource details.' })
+    return
+  }
   const database = client()
   const uploadCount = Number(Boolean(input.file)) + Number(Boolean(input.coverImage))
   const documentEnd = uploadCount === 2 ? 80 : 90
@@ -611,36 +784,101 @@ export async function updateResource(resource: Resource, input: {
 }
 
 export async function setResourcePublished(id: string, published: boolean): Promise<void> {
+  if (isDemoModeEnabled()) {
+    // Demo mode handled in App.tsx applyDemoState
+    return
+  }
+  if (isAppwriteModeEnabled()) return appwriteSetResourcePublished(id, published)
   const { error } = await client().from('resources').update({ status: published ? 'published' : 'draft' }).eq('id', id)
   if (error) failRequest('The publication status could not be changed. Please try again.', error)
 }
 
 export async function createCategory(name: string, description: string): Promise<void> {
+  if (isDemoModeEnabled()) {
+    // Demo mode handled in App.tsx applyDemoState
+    return
+  }
+  if (isAppwriteModeEnabled()) {
+    const result = await pfCreateCategory(name, description)
+    if (!result.ok) {
+      throw new Error(result.error || 'The category could not be added.')
+    }
+    return
+  }
   const { error } = await client().from('categories').insert({ name: name.trim(), description: description.trim() || null })
   if (error) failRequest('The category could not be added. Check that its name is unique.', error)
 }
 
 export async function setCategoryActive(id: string, active: boolean): Promise<void> {
+  if (isDemoModeEnabled()) {
+    // Demo mode handled in App.tsx applyDemoState
+    return
+  }
+  if (isAppwriteModeEnabled()) {
+    const result = await pfToggleCategoryActive(id, active)
+    if (!result.ok) {
+      throw new Error(result.error || 'The category status could not be changed.')
+    }
+    return
+  }
   const { error } = await client().from('categories').update({ is_active: active }).eq('id', id)
   if (error) failRequest('The category status could not be changed. Please try again.', error)
 }
 
 export async function removeCategory(id: string): Promise<void> {
+  if (isDemoModeEnabled()) {
+    // Demo mode handled in App.tsx applyDemoState
+    return
+  }
+  if (isAppwriteModeEnabled()) {
+    const result = await pfRemoveCategory(id)
+    if (!result.ok) {
+      throw new Error(result.error || 'The category could not be removed.')
+    }
+    return
+  }
   const { error } = await client().from('categories').delete().eq('id', id)
   if (error) failRequest('The category could not be removed. It may still be assigned to resources.', error)
 }
 
 export async function createSubject(name: string, academicLevel: string): Promise<void> {
+  if (isDemoModeEnabled()) {
+    // Demo mode handled in App.tsx applyDemoState
+    return
+  }
+  if (isAppwriteModeEnabled()) {
+    const result = await pfCreateSubject(name, academicLevel)
+    if (!result.ok) {
+      throw new Error(result.error || 'The subject could not be added.')
+    }
+    return
+  }
   const { error } = await client().from('subjects').insert({ name: name.trim(), academic_level: academicLevel })
   if (error) failRequest('The subject could not be added. Check that this subject and level are not already listed.', error)
 }
 
 export async function setSubjectActive(id: string, active: boolean): Promise<void> {
+  if (isDemoModeEnabled()) {
+    // Demo mode handled in App.tsx applyDemoState
+    return
+  }
+  if (isAppwriteModeEnabled()) {
+    const result = await pfToggleSubjectActive(id, active)
+    if (!result.ok) {
+      throw new Error(result.error || 'The subject status could not be changed.')
+    }
+    return
+  }
   const { error } = await client().from('subjects').update({ is_active: active }).eq('id', id)
   if (error) failRequest('The subject status could not be changed. Please try again.', error)
 }
 
 export async function deleteResource(resource: Resource): Promise<void> {
+  if (isDemoModeEnabled()) {
+    // Demo mode handled in App.tsx applyDemoState
+    return
+  }
+  if (isAppwriteModeEnabled()) return appwriteDeleteResource(resource.id, resource.file_path, resource.cover_image_path ?? undefined)
   const database = client()
   const { error: deleteError } = await database.from('resources').delete().eq('id', resource.id)
   if (deleteError) failRequest('The resource could not be deleted. Please try again.', deleteError)
