@@ -8,6 +8,8 @@ import {
   Check,
   ChevronDown,
   CircleHelp,
+  Eye,
+  EyeOff,
   FileText,
   Flag,
   Filter,
@@ -151,6 +153,7 @@ function Header() {
           <Link to="/library?category=Past%20Examination%20Papers" onClick={() => setMenuOpen(false)}>Past papers</Link>
           <Link to="/about" onClick={() => setMenuOpen(false)}>About</Link>
           <Link to="/contact" onClick={() => setMenuOpen(false)}>Contact</Link>
+          <Link className="nav-admin-login" to="/admin/login" onClick={() => setMenuOpen(false)}>Admin Login</Link>
           <form className="nav-search" onSubmit={submitSearch} role="search">
             <Search size={17} aria-hidden="true" />
             <input aria-label="Search learning materials" placeholder="Search resources" value={searchText} onChange={(event) => setSearchText(event.target.value)} />
@@ -606,9 +609,62 @@ function TermsPage() {
 function AdminLoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [checkingSession, setCheckingSession] = useState(true)
   const navigate = useNavigate()
+
+  useEffect(() => {
+    let active = true
+    async function checkExistingSession() {
+      if (isDemoModeEnabled()) {
+        if (active) { setCheckingSession(false); navigate('/admin', { replace: true }) }
+        return
+      }
+      if (isAppwriteModeEnabled() && appwriteAccount) {
+        try {
+          await appwriteAccount.getSession('current')
+          const isAdmin = await appwriteVerifyAdminMembership()
+          if (!active) return
+          if (isAdmin) {
+            navigate('/admin', { replace: true })
+            return
+          }
+          await appwriteAccount.deleteSession('current').catch(() => undefined)
+          setError('The signed-in account is not authorized for administrator access. Please sign in with an authorized administrator account.')
+        } catch {
+          // No active session - show login form.
+        } finally {
+          if (active) setCheckingSession(false)
+        }
+        return
+      }
+      if (supabase) {
+        try {
+          const { data: { session } } = await supabase.auth.getSession()
+          if (!active) return
+          if (session?.user) {
+            const { data: profile } = await supabase.from('profiles').select('role').eq('id', session.user.id).maybeSingle()
+            if (!active) return
+            if (profile?.role === 'admin') {
+              navigate('/admin', { replace: true })
+              return
+            }
+            setError('This account is signed in but is not authorized for administrator access. Please sign out and use an authorized administrator account.')
+          }
+        } catch {
+          // No active session - show login form.
+        } finally {
+          if (active) setCheckingSession(false)
+        }
+        return
+      }
+      if (active) setCheckingSession(false)
+    }
+    void checkExistingSession()
+    return () => { active = false }
+  }, [navigate])
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -624,6 +680,27 @@ function AdminLoginPage() {
         })
       }
       try {
+        let hasActiveSession = false
+        try {
+          await appwriteAccount.getSession('current')
+          hasActiveSession = true
+        } catch {
+          hasActiveSession = false
+        }
+
+        if (hasActiveSession) {
+          const isAdmin = await appwriteVerifyAdminMembership()
+          if (isAdmin) {
+            setBusy(false)
+            navigate('/admin')
+            return
+          }
+          await appwriteAccount.deleteSession('current').catch(() => undefined)
+          setError('The signed-in account is not authorized for administrator access. Please sign in with an authorized administrator account.')
+          setBusy(false)
+          return
+        }
+
         await appwriteAccount.createEmailPasswordSession({ email, password })
         const isAdmin = await appwriteVerifyAdminMembership()
         if (!isAdmin) {
@@ -637,7 +714,28 @@ function AdminLoginPage() {
         return
       } catch (cause) {
         console.error('SOMA SMART administrator sign-in failed', cause)
-        setError('Sign-in failed. Check your email and password, then try again.')
+        const appwriteError = cause as { code?: number; type?: string; message?: string }
+        const message = String(appwriteError?.message ?? '').toLowerCase()
+        const sessionConflict = appwriteError?.code === 401 && message.includes('session is active')
+        if (sessionConflict) {
+          try {
+            const isAdmin = await appwriteVerifyAdminMembership()
+            if (isAdmin) {
+              setBusy(false)
+              navigate('/admin')
+              return
+            }
+            await appwriteAccount.deleteSession('current').catch(() => undefined)
+            setError('The signed-in account is not authorized for administrator access. Please sign in with an authorized administrator account.')
+            setBusy(false)
+            return
+          } catch (membershipCause) {
+            console.error('SOMA SMART active-session membership verification failed', membershipCause)
+          }
+        }
+        setError(sessionConflict
+          ? 'An active session already exists. Please refresh and try again.'
+          : 'Sign-in failed. Check your email and password, then try again.')
         setBusy(false)
         return
       }
@@ -685,7 +783,9 @@ function AdminLoginPage() {
     navigate('/admin')
   }
 
-  return <main className="login-page"><form className="login-card" onSubmit={login}><span className="login-logo"><LockKeyhole size={21} /></span><span className="eyebrow eyebrow-dark">SOMA SMART ADMINISTRATION</span><h1>Administrator sign in</h1><p>This area is restricted. Only authorized SOMA SMART administrators can sign in.</p><label>Email address<input type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required /></label><label>Password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label><Link className="back-link" to="/admin/forgot-password">Forgot password?</Link>{error && <p className="inline-error" role="alert">{error}</p>}<button className="button button-primary login-submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in securely'} <ArrowRight size={16} /></button>{isDemoModeAllowed() && <button className="button button-secondary login-submit" type="button" onClick={() => { if (enableDemoMode()) navigate('/admin') }}>Enter Demo Mode</button>}{isDemoModeAllowed() && <small>Demo Mode is for local testing only. It uses mock data and does not access Supabase or send emails.</small>}<small>Public/student sign-in is not available. Contact the site owner if you need administrator access.</small><Link className="back-link" to="/">← Back to SOMA SMART</Link></form></main>
+  if (checkingSession) return <main className="login-page"><div className="login-card"><span className="login-logo"><LockKeyhole size={21} /></span><span className="eyebrow eyebrow-dark">SOMA SMART ADMINISTRATION</span><h1>Administrator Login</h1><p>Checking your session…</p></div></main>
+
+  return <main className="login-page"><form className="login-card" onSubmit={login}><span className="login-logo"><LockKeyhole size={21} /></span><span className="eyebrow eyebrow-dark">SOMA SMART ADMINISTRATION</span><h1>Administrator Login</h1><p>This area is restricted. Only authorized SOMA SMART administrators can sign in.</p><label>Email address<input type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required /></label><label>Password<div className="password-field"><input type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /><button type="button" className="password-toggle" onClick={() => setShowPassword((show) => !show)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label><Link className="back-link" to="/admin/forgot-password">Forgot password?</Link>{error && <p className="inline-error" role="alert">{error}</p>}<button className="button button-primary login-submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in securely'} <ArrowRight size={16} /></button>{isDemoModeAllowed() && <button className="button button-secondary login-submit" type="button" onClick={() => { if (enableDemoMode()) navigate('/admin') }}>Enter Demo Mode</button>}{isDemoModeAllowed() && <small>Demo Mode is for local testing only. It uses mock data and does not access Supabase or send emails.</small>}<small>Public/student sign-in is not available. Contact the site owner if you need administrator access.</small><Link className="back-link" to="/">← Back to SOMA SMART</Link></form></main>
 }
 
 function AdminForgotPasswordPage() {
@@ -1226,6 +1326,7 @@ function AdminPage() {
       }).catch(() => {
         setIsAdmin(false)
       })
+      return
     }
     if (!supabase) return
     void supabase.auth.getSession().then(({ error: sessionError }) => {
@@ -1663,17 +1764,18 @@ function AdminPage() {
       Object.values(demoFileUrlsRef.current).forEach((url) => URL.revokeObjectURL(url))
       demoFileUrlsRef.current = {}
       demoInitializedRef.current = false
-      navigate('/admin/login', { replace: true })
+      navigate('/', { replace: true })
       return
     }
     if (isAppwriteModeEnabled() && appwriteAccount) {
       await appwriteAccount.deleteSession('current').catch(() => undefined)
-      navigate('/admin/login', { replace: true })
+      navigate('/', { replace: true })
       return
     }
     if (!supabase) return
     const { error: signOutError } = await supabase.auth.signOut()
-    if (signOutError) { console.error('SOMA SMART administrator sign-out failed', signOutError); setError('Sign out failed. Please try again.') }
+    if (signOutError) { console.error('SOMA SMART administrator sign-out failed', signOutError); setError('Sign out failed. Please try again.'); return }
+    navigate('/', { replace: true })
   }
 
   if (isAdmin === null) return <main className="center-state"><LoaderCircle className="spinner" size={30} /><p>Verifying administrator access…</p></main>

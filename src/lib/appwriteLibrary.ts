@@ -244,11 +244,12 @@ export async function appwriteVerifyAdminMembership(): Promise<boolean> {
     if (import.meta.env.DEV) {
       console.info('[SOMA SMART auth diag] membership check', {
         membershipCount: memberships.total ?? memberships.memberships.length,
-        returnedTeamIds: teamIds,
-        returnedConfirmFlags: memberships.memberships.map((m) => m.confirm === true),
+        returnedTeamIds: JSON.stringify(teamIds),
+        returnedConfirmFlags: JSON.stringify(memberships.memberships.map((m) => m.confirm === true)),
         expectedTeamConfigured: Boolean(expectedTeam),
         expectedTeamMatchesSomaAdmins: expectedTeam === 'soma_admins',
-        hasTeamIdMatch: matched,
+        hasTeamIdMatch: matched === true,
+        finalMembershipVerificationResult: matched === true,
       })
     }
     return matched
