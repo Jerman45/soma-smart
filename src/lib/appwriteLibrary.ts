@@ -77,12 +77,33 @@ export async function getAppwriteCategories(includeInactive = false): Promise<Ca
   if (!includeInactive) {
     queries.push(Query.equal('is_active', true))
   }
-  const { documents } = await appwriteDatabases!.listDocuments(
-    APPWRITE_CONFIG.databaseId,
-    APPWRITE_CONFIG.collections.categories,
-    queries
-  )
-  return documents.map(mapCategory)
+  try {
+    const { documents } = await appwriteDatabases!.listDocuments(
+      APPWRITE_CONFIG.databaseId,
+      APPWRITE_CONFIG.collections.categories,
+      queries
+    )
+    return documents.map(mapCategory)
+  } catch (cause) {
+    const err = cause as { code?: number }
+    if (err?.code === 401) {
+      const endpoint = (import.meta.env.VITE_APPWRITE_ENDPOINT || '').trim().replace(/\/$/, '')
+      const projectId = (import.meta.env.VITE_APPWRITE_PROJECT_ID || '').trim()
+      const params = new URLSearchParams()
+      ;[
+        JSON.stringify({ method: 'limit', values: [1000] }),
+        JSON.stringify({ method: 'orderAsc', attribute: f.categories.name }),
+        ...(includeInactive ? [] : [JSON.stringify({ method: 'equal', attribute: 'is_active', values: [true] })]),
+      ].forEach((q, i) => params.set(`queries[${i}]`, q))
+      const url = `${endpoint}/databases/${APPWRITE_CONFIG.databaseId}/collections/${APPWRITE_CONFIG.collections.categories}/documents?${params.toString()}`
+      const res = await fetch(url, { method: 'GET', credentials: 'omit', headers: { 'X-Appwrite-Project': projectId } })
+      if (res.ok) {
+        const body = await res.json().catch(() => null)
+        if (Array.isArray(body?.documents)) return body.documents.map(mapCategory)
+      }
+    }
+    throw cause
+  }
 }
 
 export async function getAppwriteSubjects(includeInactive = false): Promise<Subject[]> {
@@ -91,12 +112,33 @@ export async function getAppwriteSubjects(includeInactive = false): Promise<Subj
   if (!includeInactive) {
     queries.push(Query.equal('is_active', true))
   }
-  const { documents } = await appwriteDatabases!.listDocuments(
-    APPWRITE_CONFIG.databaseId,
-    APPWRITE_CONFIG.collections.subjects,
-    queries
-  )
-  return documents.map(mapSubject)
+  try {
+    const { documents } = await appwriteDatabases!.listDocuments(
+      APPWRITE_CONFIG.databaseId,
+      APPWRITE_CONFIG.collections.subjects,
+      queries
+    )
+    return documents.map(mapSubject)
+  } catch (cause) {
+    const err = cause as { code?: number }
+    if (err?.code === 401) {
+      const endpoint = (import.meta.env.VITE_APPWRITE_ENDPOINT || '').trim().replace(/\/$/, '')
+      const projectId = (import.meta.env.VITE_APPWRITE_PROJECT_ID || '').trim()
+      const params = new URLSearchParams()
+      ;[
+        JSON.stringify({ method: 'limit', values: [1000] }),
+        JSON.stringify({ method: 'orderAsc', attribute: f.subjects.name }),
+        ...(includeInactive ? [] : [JSON.stringify({ method: 'equal', attribute: 'is_active', values: [true] })]),
+      ].forEach((q, i) => params.set(`queries[${i}]`, q))
+      const url = `${endpoint}/databases/${APPWRITE_CONFIG.databaseId}/collections/${APPWRITE_CONFIG.collections.subjects}/documents?${params.toString()}`
+      const res = await fetch(url, { method: 'GET', credentials: 'omit', headers: { 'X-Appwrite-Project': projectId } })
+      if (res.ok) {
+        const body = await res.json().catch(() => null)
+        if (Array.isArray(body?.documents)) return body.documents.map(mapSubject)
+      }
+    }
+    throw cause
+  }
 }
 
 export async function getAppwriteResources(filters: ResourceFilters = {}): Promise<{ items: Resource[]; count: number }> {

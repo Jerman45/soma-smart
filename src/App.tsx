@@ -612,14 +612,13 @@ function AdminLoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [checkingSession, setCheckingSession] = useState(true)
   const navigate = useNavigate()
 
   useEffect(() => {
     let active = true
     async function checkExistingSession() {
       if (isDemoModeEnabled()) {
-        if (active) { setCheckingSession(false); navigate('/admin', { replace: true }) }
+        if (active) { navigate('/admin', { replace: true }) }
         return
       }
       if (isAppwriteModeEnabled() && appwriteAccount) {
@@ -636,7 +635,7 @@ function AdminLoginPage() {
         } catch {
           // No active session - show login form.
         } finally {
-          if (active) setCheckingSession(false)
+          // session check complete
         }
         return
       }
@@ -656,11 +655,10 @@ function AdminLoginPage() {
         } catch {
           // No active session - show login form.
         } finally {
-          if (active) setCheckingSession(false)
+          // session check complete
         }
         return
       }
-      if (active) setCheckingSession(false)
     }
     void checkExistingSession()
     return () => { active = false }
@@ -783,9 +781,89 @@ function AdminLoginPage() {
     navigate('/admin')
   }
 
-  if (checkingSession) return <main className="login-page"><div className="login-card"><span className="login-logo"><LockKeyhole size={21} /></span><span className="eyebrow eyebrow-dark">SOMA SMART ADMINISTRATION</span><h1>Administrator Login</h1><p>Checking your session…</p></div></main>
-
-  return <main className="login-page"><form className="login-card" onSubmit={login}><span className="login-logo"><LockKeyhole size={21} /></span><span className="eyebrow eyebrow-dark">SOMA SMART ADMINISTRATION</span><h1>Administrator Login</h1><p>This area is restricted. Only authorized SOMA SMART administrators can sign in.</p><label>Email address<input type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required /></label><label>Password<div className="password-field"><input type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /><button type="button" className="password-toggle" onClick={() => setShowPassword((show) => !show)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label><Link className="back-link" to="/admin/forgot-password">Forgot password?</Link>{error && <p className="inline-error" role="alert">{error}</p>}<button className="button button-primary login-submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in securely'} <ArrowRight size={16} /></button>{isDemoModeAllowed() && <button className="button button-secondary login-submit" type="button" onClick={() => { if (enableDemoMode()) navigate('/admin') }}>Enter Demo Mode</button>}{isDemoModeAllowed() && <small>Demo Mode is for local testing only. It uses mock data and does not access Supabase or send emails.</small>}<small>Public/student sign-in is not available. Contact the site owner if you need administrator access.</small><Link className="back-link" to="/">← Back to SOMA SMART</Link></form></main>
+  return (
+    <main className="login-page tech-bg">
+      <form className="login-card glass-card" onSubmit={login}>
+        <div className="login-header">
+          <span className="login-logo"><LockKeyhole size={22} /></span>
+          <div className="login-brand">
+            <span className="eyebrow eyebrow-tech">SOMA SMART ADMINISTRATION</span>
+            <h1>Administrator Login</h1>
+          </div>
+        </div>
+        <p className="login-note">Restricted access — authorized administrators only.</p>
+        <div className="login-form-row">
+          <label>Email address<span className="req">*</span></label>
+          <input
+            type="email"
+            autoComplete="username"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            required
+          />
+        </div>
+        <div className="login-form-row">
+          <label>Password<span className="req">*</span></label>
+          <div className="password-field">
+            <input
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              required
+            />
+            <button
+              type="button"
+              className="password-toggle"
+              onClick={() => setShowPassword((show) => !show)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              aria-pressed={showPassword}
+            >
+              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
+        </div>
+        {error && <p className="inline-error" role="alert">{error}</p>}
+        <div className="login-actions">
+          <button
+            className="button button-primary login-submit tech-button"
+            type="submit"
+            disabled={busy}
+          >
+            {busy ? 'Signing in…' : 'Sign in securely'} <ArrowRight size={16} />
+          </button>
+        </div>
+        {isDemoModeAllowed() && (
+          <div className="login-actions demo-actions">
+            <button
+              className="button button-secondary demo-button"
+              type="button"
+              onClick={() => {
+                if (enableDemoMode()) navigate('/admin')
+              }}
+            >
+              Enter Demo Mode
+            </button>
+            <small className="demo-note">
+              Demo Mode · local testing · mock data · no emails
+            </small>
+          </div>
+        )}
+        <p className="login-hint">
+          No public/student sign-in. Contact the site owner for administrator access.
+        </p>
+        <div className="login-footer">
+          <Link className="login-footer-link" to="/admin/forgot-password">
+            Forgot password?
+          </Link>
+          <span className="footer-divider">·</span>
+          <Link className="login-footer-link" to="/">
+            ← Back to SOMA SMART
+          </Link>
+        </div>
+      </form>
+    </main>
+  )
 }
 
 function AdminForgotPasswordPage() {
@@ -1256,25 +1334,37 @@ function AdminPage() {
           setIsAdmin(false)
           return
         }
-        const res = await getResources({ limit: 1000, includeUnpublished: true, sort: 'recent' })
-        const cats = await getCategories(true)
-        const subs = await getSubjects(true)
-        const reps = await getReports()
-        const msgs = await getContactMessages()
-        const profs = await getAdminProfiles()
-        const stats = await getAdminDashboardStats()
-        setResources(res.items)
-        setCategories(cats)
-        setSubjects(subs)
-        setReports(reps)
-        setContactMessages(msgs)
-        setAdminProfiles(profs)
-        setDashboardStats(stats)
-        const awUser = await appwriteGetCurrentUser()
-        setCurrentProfileId(awUser.$id)
-        setSettingsName(awUser.name || '')
+        const [resultRes, categoriesRes, subjectsRes, statsRes, reportsRes, messagesRes, profilesRes, userRes] = await Promise.allSettled([
+          getResources({ limit: 1000, includeUnpublished: true, sort: 'recent' }),
+          getCategories(true),
+          getSubjects(true),
+          getAdminDashboardStats(),
+          getReports(),
+          getContactMessages(),
+          getAdminProfiles(),
+          appwriteGetCurrentUser(),
+        ])
+        if (resultRes.status === 'fulfilled') setResources(resultRes.value.items)
+        if (categoriesRes.status === 'fulfilled') setCategories(categoriesRes.value)
+        if (subjectsRes.status === 'fulfilled') setSubjects(subjectsRes.value)
+        if (statsRes.status === 'fulfilled') setDashboardStats(statsRes.value)
+        if (reportsRes.status === 'fulfilled') setReports(reportsRes.value)
+        if (messagesRes.status === 'fulfilled') setContactMessages(messagesRes.value)
+        if (profilesRes.status === 'fulfilled') setAdminProfiles(profilesRes.value)
+        if (userRes.status === 'fulfilled') {
+          setCurrentProfileId(userRes.value.$id)
+          const nameFromProfile = profilesRes.status === 'fulfilled'
+            ? profilesRes.value.find((profile) => profile.id === userRes.value.$id)?.full_name
+            : undefined
+          setSettingsName(nameFromProfile || userRes.value.name || '')
+        } else if (profilesRes.status === 'fulfilled') {
+          setSettingsName(profilesRes.value[0]?.full_name ?? '')
+        }
         setIsAdmin(true)
-        setError('')
+        const failures = [resultRes, categoriesRes, subjectsRes, statsRes, reportsRes, messagesRes, profilesRes, userRes]
+          .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+        if (failures.length > 0) setError(readableError(failures[0].reason))
+        else setError('')
       } catch (cause) {
         setError(readableError(cause))
         setIsAdmin(true)
@@ -1289,7 +1379,7 @@ function AdminPage() {
     if (profileError) { console.error('SOMA SMART administrator profile lookup failed', profileError); await supabase.auth.signOut(); setError('Administrator access could not be verified. Please sign in again.'); setIsAdmin(false); return }
     if (profile?.role !== 'admin') { await supabase.auth.signOut(); setIsAdmin(false); return }
     try {
-      const [result, nextCategories, nextSubjects, nextStats, nextReports, nextContactMessages, nextProfiles] = await Promise.all([
+      const [resultRes, categoriesRes, subjectsRes, statsRes, reportsRes, messagesRes, profilesRes] = await Promise.allSettled([
         getResources({ limit: 1000, includeUnpublished: true, sort: 'recent' }),
         getCategories(true),
         getSubjects(true),
@@ -1298,16 +1388,21 @@ function AdminPage() {
         getContactMessages(),
         getAdminProfiles(),
       ])
-      setResources(result.items)
-      setCategories(nextCategories)
-      setSubjects(nextSubjects)
-      setDashboardStats(nextStats)
-      setReports(nextReports)
-      setContactMessages(nextContactMessages)
-      setAdminProfiles(nextProfiles)
+      if (resultRes.status === 'fulfilled') setResources(resultRes.value.items)
+      if (categoriesRes.status === 'fulfilled') setCategories(categoriesRes.value)
+      if (subjectsRes.status === 'fulfilled') setSubjects(subjectsRes.value)
+      if (statsRes.status === 'fulfilled') setDashboardStats(statsRes.value)
+      if (reportsRes.status === 'fulfilled') setReports(reportsRes.value)
+      if (messagesRes.status === 'fulfilled') setContactMessages(messagesRes.value)
+      if (profilesRes.status === 'fulfilled') {
+        setAdminProfiles(profilesRes.value)
+        setSettingsName(profilesRes.value.find((profile) => profile.id === user.id)?.full_name ?? '')
+      }
       setCurrentProfileId(user.id)
-      setSettingsName(nextProfiles.find((profile) => profile.id === user.id)?.full_name ?? '')
       setIsAdmin(true)
+      const failures = [resultRes, categoriesRes, subjectsRes, statsRes, reportsRes, messagesRes, profilesRes]
+        .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+      if (failures.length > 0) setError(readableError(failures[0].reason))
     } catch (cause) { setError(readableError(cause)); setIsAdmin(true) }
   }
 
@@ -1786,10 +1881,10 @@ function AdminPage() {
     return text.includes(managementQuery.trim().toLowerCase())
   })
   return <main className="admin-page">
-    <aside className="admin-sidebar"><Link className="brand" to="/"><span className="brand-mark"><BookOpenCheck size={23} /></span><span className="brand-copy"><strong>SOMA<span>SMART</span></strong><small>ADMINISTRATION</small></span></Link><span className="admin-nav-label">WORKSPACE</span><a className="admin-nav active" href="#overview"><LibraryBig size={17} /> Dashboard</a><a className="admin-nav" href="#upload"><Upload size={17} /> Upload resource</a><a className="admin-nav" href="#manage"><BookOpen size={17} /> Manage resources</a><a className="admin-nav" href="#manage-taxonomy"><Layers3 size={17} /> Categories & subjects</a><a className="admin-nav" href="#reports"><Flag size={17} /> Reports</a><a className="admin-nav" href="#messages"><CircleHelp size={17} /> Contact messages</a><a className="admin-nav" href="#administrators"><ShieldCheck size={17} /> Administrators</a><a className="admin-nav" href="#settings"><LockKeyhole size={17} /> Settings</a><button className="admin-nav admin-logout" type="button" onClick={signOut}><X size={17} /> {demoActive ? 'Logout Demo' : 'Logout'}</button><span className="admin-sidebar-bottom"><ShieldCheck size={16} /> {demoActive ? 'Local demo session' : 'Authorized administrators only'}</span></aside>
+    <aside className="admin-sidebar tech-sidebar"><Link className="tech-brand" to="/"><span className="admin-brand-mark"><BookOpenCheck size={24} /></span><span className="admin-brand-copy"><strong>SOMA<span>SMART</span></strong><small>ADMINISTRATION</small></span></Link><span className="admin-nav-label">WORKSPACE</span><a className="admin-nav active" href="#overview"><LibraryBig size={17} /> Dashboard</a><a className="admin-nav" href="#upload"><Upload size={17} /> Upload resource</a><a className="admin-nav" href="#manage"><BookOpen size={17} /> Manage resources</a><a className="admin-nav" href="#manage-taxonomy"><Layers3 size={17} /> Categories & subjects</a><a className="admin-nav" href="#reports"><Flag size={17} /> Reports</a><a className="admin-nav" href="#messages"><CircleHelp size={17} /> Contact messages</a><a className="admin-nav" href="#administrators"><ShieldCheck size={17} /> Administrators</a><a className="admin-nav" href="#settings"><LockKeyhole size={17} /> Settings</a><button className="admin-nav admin-logout tech-logout" type="button" onClick={signOut}><X size={17} /> {demoActive ? 'Logout Demo' : 'Logout'}</button><span className="admin-sidebar-bottom"><ShieldCheck size={16} /> {demoActive ? 'Local demo session' : 'Authorized administrators only'}</span></aside>
     <section className="admin-main">
-      {demoActive && <div className="demo-mode-banner" role="status"><strong>DEMO MODE — LOCAL TESTING ONLY</strong><span>Mock data only. No Supabase access, no real uploads/deletes/publishes, and no emails are sent.</span></div>}
-      <header className="admin-topbar"><div><span className="eyebrow eyebrow-dark">SOMA SMART / ADMIN</span><h1>Library overview</h1></div><button className="button button-secondary" type="button" onClick={signOut}>{demoActive ? 'Logout Demo' : 'Sign out'}</button></header>
+      {demoActive && <div className="demo-mode-banner tech-demo-banner" role="status"><strong>DEMO MODE · LOCAL TESTING ONLY</strong><span>Mock data only · no Supabase · no real uploads/deletes/publishes · no emails</span></div>}
+      <header className="admin-topbar tech-topbar"><div><span className="eyebrow eyebrow-tech">SOMA SMART / ADMIN</span><h1>Library overview</h1></div><button className="button button-secondary tech-logout-btn" type="button" onClick={signOut}>{demoActive ? 'Logout Demo' : 'Sign out'}</button></header>
       {error && <p className="inline-error" role="alert">{error}</p>}{message && <p className="success-message" role="status"><Check size={16} /> {message}</p>}
       <div className="admin-stats" id="overview"><div><span><LibraryBig size={17} /></span><small>Total resources</small><strong>{dashboardStats.total_resources.toLocaleString()}</strong></div><div><span><Check size={17} /></span><small>Published</small><strong>{dashboardStats.published_resources.toLocaleString()}</strong></div><div><span><FileText size={17} /></span><small>Drafts</small><strong>{dashboardStats.draft_resources.toLocaleString()}</strong></div><div><span><ArrowDownToLine size={17} /></span><small>Total downloads</small><strong>{dashboardStats.total_downloads.toLocaleString()}</strong></div><div><span><BookOpen size={17} /></span><small>Textbooks</small><strong>{dashboardStats.textbook_resources.toLocaleString()}</strong></div><div><span><FileText size={17} /></span><small>Past papers</small><strong>{dashboardStats.past_papers.toLocaleString()}</strong></div><div><span><BookText size={17} /></span><small>Study notes</small><strong>{dashboardStats.study_notes.toLocaleString()}</strong></div></div>
       <div className="admin-columns">

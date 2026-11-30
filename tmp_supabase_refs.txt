@@ -1,0 +1,112 @@
+D:\jprojects\soma-smart\soma-smart\src\lib\library.ts:1: import { supabase } from './supabase'
+D:\jprojects\soma-smart\soma-smart\src\lib\library.ts:79: if (!supabase) throw new Error('The library is not connected yet. Configure Supabase to continue.')
+D:\jprojects\soma-smart\soma-smart\src\lib\library.ts:80: return supabase
+D:\jprojects\soma-smart\soma-smart\src\lib\library.ts:472: const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
+D:\jprojects\soma-smart\soma-smart\src\lib\library.ts:473: const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
+D:\jprojects\soma-smart\soma-smart\src\lib\library.ts:474: if (!supabaseUrl || !supabaseKey) {
+D:\jprojects\soma-smart\soma-smart\src\lib\library.ts:475: fail(new Error('Supabase storage configuration is missing'), 'Supabase storage is not configured. Please try again later.')
+D:\jprojects\soma-smart\soma-smart\src\lib\library.ts:478: request.open('POST', `${supabaseUrl.replace(/\/$/, '')}/storage/v1/object/${bucket}/${objectPath}`)
+D:\jprojects\soma-smart\soma-smart\src\lib\library.ts:479: request.setRequestHeader('apikey', supabaseKey)
+D:\jprojects\soma-smart\soma-smart\src\lib\supabase.ts:1: import { createClient } from '@supabase/supabase-js'
+D:\jprojects\soma-smart\soma-smart\src\lib\supabase.ts:4: const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim()
+D:\jprojects\soma-smart\soma-smart\src\lib\supabase.ts:5: const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
+D:\jprojects\soma-smart\soma-smart\src\lib\supabase.ts:7: export const supabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey)
+D:\jprojects\soma-smart\soma-smart\src\lib\supabase.ts:8: export const supabase = supabaseConfigured
+D:\jprojects\soma-smart\soma-smart\src\lib\supabase.ts:9: ? createClient<Database>(supabaseUrl!, supabaseAnonKey!, {
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:73: import { supabase, supabaseConfigured } from './lib/supabase'
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:189: if (supabaseConfigured) return null
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:193: <p><strong>Connect your library database</strong><br />Add the Supabase URL and anon key to <code>.env.local</code>, then apply the included migration to load live resources.</p>
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:286: if (!supabaseConfigured && !isDemoModeEnabled()) return
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:353: : <div className="empty-resources"><span className="empty-icon"><BookOpen size={22} /></span><div><strong>{supabaseConfigured ? 'Your next great resource is on its way.' : 'A whole library is waiting to be connected.'}</strong><p>{supabaseConfigured ? 'Check back soon for new learning materials.' : 'Connect Supabase to publish and discover real learning resources.'}</p></div><Link className="text-link" to="/library">Browse library <ArrowRight size={16} /></Link></div>}
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:390: const [loading, setLoading] = useState(supabaseConfigured || isDemoModeEnabled())
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:406: if (!supabaseConfigured && !isDemoModeEnabled()) return
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:465: {!supabaseConfigured && !isDemoModeEnabled() && <ConfigNotice />}
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:470: : <div className="library-empty"><span className="empty-icon"><Search size={22} /></span><h2>{supabaseConfigured || isDemoModeEnabled() ? 'No resources found just yet.' : 'Your library will be right here.'}</h2><p>{supabaseConfigured || isDemoModeEnabled() ? 'Try changing your search or clearing one of the filters.' : 'Connect your Supabase project to search and browse published resources.'}</p>{hasFilters && <button className="button button-secondary" type="button" onClick={clearFilters}>Clear filters</button>}</div>}
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:481: const [loading, setLoading] = useState(supabaseConfigured || isDemoModeEnabled())
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:493: if (!supabaseConfigured && !isDemoModeEnabled()) return
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:579: if (!supabaseConfigured) {
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:602: return <main className="info-page section-wrap"><span className="eyebrow eyebrow-dark">YOUR INFORMATION</span><h1>Privacy<br /><em>at SOMA SMART.</em></h1><p>SOMA SMART uses Supabase Authentication for administrator sign-in and stores administrator profile details needed to manage the library. Students can browse published resources without creating an account.</p><div className="info-callout"><span className="category-icon"><ShieldCheck size={21} /></span><div><strong>Resource access and downloads</strong><p>When a published resource download is initiated, the platform records its resource identifier and timestamp to maintain download statistics. The public website does not ask students for names, emails or passwords.</p></div></div><p>Learning files are stored in a private Supabase Storage bucket and made available using short-lived signed links. The hosting and Supabase providers process requests needed to operate the service. The site owner should review and update this notice before public launch to include the final operator contact, retention practices and any applicable local legal requirements.</p></main>
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:642: if (supabase) {
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:644: const { data: { session } } = await supabase.auth.getSession()
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:647: const { data: profile } = await supabase.from('profiles').select('role').eq('id', session.user.id).maybeSingle()
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:741: if (!supabase && !isAppwriteModeEnabled()) { setError('Administrator login is not configured. Add the Supabase or Appwrite settings first.'); return }
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:745: mode: 'supabase-fallback',
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:749: supabaseConfigured,
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:752: const { data: authData, error: authError } = await supabase!.auth.signInWithPassword({ email, password })
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:761: await supabase!.auth.signOut()
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:766: const { data: profile, error: profileError } = await supabase!.from('profiles').select('role').eq('id', user.id).maybeSingle()
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:769: await supabase!.auth.signOut()
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:775: await supabase!.auth.signOut()
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:894: if (!supabase && !isAppwriteModeEnabled()) { setError('Administrator login is not configured. Add the Supabase or Appwrite settings first.'); return }
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:895: if (!supabase) return
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:898: const { error: resetError } = await supabase!.auth.resetPasswordForEmail(email.trim(), { redirectTo })
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:973: // ── Supabase recovery effect (existing) ───────────────────
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:976: if (!supabase) { setChecking(false); return }
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1029: const { data: profile, error: profileError } = await supabase!.from('profiles').select('role').eq('id', sessionUserId).maybeSingle()
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1033: await supabase!.auth.signOut().catch(() => undefined)
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1038: await supabase!.auth.signOut().catch(() => undefined)
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1043: await supabase!.auth.signOut().catch(() => undefined)
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1059: const { data: { session }, error: sessionError } = await supabase!.auth.getSession()
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1080: const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1163: // ── Supabase recovery submit (existing) ─────────────────
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1164: if (!supabase && !isAppwriteModeEnabled()) { setError('Administrator login is not configured. Add the Supabase or Appwrite settings first.'); return }
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1172: const { error: updateError } = await supabase!.auth.updateUser({ password })
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1184: await supabase!.auth.signOut().catch(() => undefined)
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1194: if (!supabaseConfigured && !appwriteConfigured) {
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1195: return <main className="login-page"><div className="login-card"><span className="login-logo"><LockKeyhole size={21} /></span><h1>Reset unavailable</h1><p>Administrator login is not configured. Add the Supabase or Appwrite settings first.</p><Link className="back-link" to="/admin/login">← Back to sign in</Link></div></main>
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1216: // ── Supabase recovery UI (existing) ───────────────────────
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1232: const [isAdmin, setIsAdmin] = useState<boolean | null>(demoActive ? true : ((supabaseConfigured || appwriteConfigured) ? null : false))
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1362: if (!supabase) return
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1363: const { data: { user }, error: userError } = await supabase.auth.getUser()
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1366: const { data: profile, error: profileError } = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle()
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1367: if (profileError) { console.error('SOMA SMART administrator profile lookup failed', profileError); await supabase.auth.signOut(); setError('Administrator access could not be verified. Please sign in again.'); setIsAdmin(false); return }
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1368: if (profile?.role !== 'admin') { await supabase.auth.signOut(); setIsAdmin(false); return }
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1409: if (!supabase) return
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1410: void supabase.auth.getSession().then(({ error: sessionError }) => {
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1419: const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1458: if (!demoActive && !supabase && !isAppwriteModeEnabled()) { setError('Supabase is not configured.'); return }
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1543: setMessage(`"${created.title}" was added in demo mode (local only). No files were uploaded to Supabase.`)
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1853: if (!supabase) return
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1854: const { error: signOutError } = await supabase.auth.signOut()
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1860: if (!isAdmin) return <Navigate to={(supabaseConfigured || appwriteConfigured) ? '/admin/login' : '/'} replace />
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1869: {demoActive && <div className="demo-mode-banner tech-demo-banner" role="status"><strong>DEMO MODE · LOCAL TESTING ONLY</strong><span>Mock data only · no Supabase · no real uploads/deletes/publishes · no emails</span></div>}
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1916: <section className="admin-resources report-list-section" id="administrators"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">ACCESS CONTROL</span><h2>Administrator management</h2></div><span className="admin-total">{adminProfiles.filter((profile) => profile.role === 'admin').length}</span></div><p className="admin-help">Create user accounts through Supabase Authentication. Here, administrators can grant or remove administrator access for existing profiles. Role changes are protected by database authorization.</p><div className="admin-resource-list">{adminProfiles.map((profile) => <article className="admin-resource-row" key={profile.id}><span className="admin-file-icon"><ShieldCheck size={17} /></span><div className="admin-resource-copy"><strong>{profile.full_name || 'Unnamed account'}{profile.id === currentProfileId ? ' (you)' : ''}</strong><small>{profile.id} · joined {new Date(profile.created_at).toLocaleDateString()}</small></div><span className={`status-pill${profile.role === 'admin' ? ' status-live' : ''}`}>{profile.role}</span>{profile.id !== currentProfileId && <button className="table-action" type="button" onClick={() => void changeProfileRole(profile)}>{profile.role === 'admin' ? 'Revoke admin' : 'Make admin'}</button>}</article>)}</div></section>
+D:\jprojects\soma-smart\soma-smart\src\App.tsx:1917: <section className="admin-form-card admin-settings" id="settings"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">ACCOUNT PREFERENCES</span><h2>Administrator settings</h2></div><LockKeyhole size={19} /></div><form className="settings-form" onSubmit={saveSettings}><label>Display name<input value={settingsName} onChange={(event) => setSettingsName(event.target.value)} required minLength={2} maxLength={120} /></label><p>Your password is managed securely by Supabase Authentication and cannot be changed here.</p><button className="button button-primary">Save profile</button></form></section>
+D:\jprojects\soma-smart\soma-smart\.env.example:1: VITE_SUPABASE_URL=https://your-project.supabase.co
+D:\jprojects\soma-smart\soma-smart\.env.example:2: VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
+D:\jprojects\soma-smart\soma-smart\.env.local:1: VITE_SUPABASE_URL=https://wpyyuvpykiwqxvzxkpvb.supabase.co
+D:\jprojects\soma-smart\soma-smart\.env.local:2: VITE_SUPABASE_ANON_KEY=sb_publishable_m2N2KrX0jgQIPalMzkmHog_4tvskpoe
+D:\jprojects\soma-smart\soma-smart\package-lock.json:11: "@supabase/supabase-js": "^2.118.0",
+D:\jprojects\soma-smart\soma-smart\package-lock.json:970: "node_modules/@supabase/auth-js": {
+D:\jprojects\soma-smart\soma-smart\package-lock.json:972: "resolved": "https://registry.npmjs.org/@supabase/auth-js/-/auth-js-2.118.0.tgz",
+D:\jprojects\soma-smart\soma-smart\package-lock.json:982: "node_modules/@supabase/functions-js": {
+D:\jprojects\soma-smart\soma-smart\package-lock.json:984: "resolved": "https://registry.npmjs.org/@supabase/functions-js/-/functions-js-2.118.0.tgz",
+D:\jprojects\soma-smart\soma-smart\package-lock.json:994: "node_modules/@supabase/phoenix": {
+D:\jprojects\soma-smart\soma-smart\package-lock.json:996: "resolved": "https://registry.npmjs.org/@supabase/phoenix/-/phoenix-0.4.5.tgz",
+D:\jprojects\soma-smart\soma-smart\package-lock.json:1000: "node_modules/@supabase/postgrest-js": {
+D:\jprojects\soma-smart\soma-smart\package-lock.json:1002: "resolved": "https://registry.npmjs.org/@supabase/postgrest-js/-/postgrest-js-2.118.0.tgz",
+D:\jprojects\soma-smart\soma-smart\package-lock.json:1012: "node_modules/@supabase/realtime-js": {
+D:\jprojects\soma-smart\soma-smart\package-lock.json:1014: "resolved": "https://registry.npmjs.org/@supabase/realtime-js/-/realtime-js-2.118.0.tgz",
+D:\jprojects\soma-smart\soma-smart\package-lock.json:1018: "@supabase/phoenix": "0.4.5",
+D:\jprojects\soma-smart\soma-smart\package-lock.json:1025: "node_modules/@supabase/storage-js": {
+D:\jprojects\soma-smart\soma-smart\package-lock.json:1027: "resolved": "https://registry.npmjs.org/@supabase/storage-js/-/storage-js-2.118.0.tgz",
+D:\jprojects\soma-smart\soma-smart\package-lock.json:1038: "node_modules/@supabase/supabase-js": {
+D:\jprojects\soma-smart\soma-smart\package-lock.json:1040: "resolved": "https://registry.npmjs.org/@supabase/supabase-js/-/supabase-js-2.118.0.tgz",
+D:\jprojects\soma-smart\soma-smart\package-lock.json:1044: "@supabase/auth-js": "2.118.0",
+D:\jprojects\soma-smart\soma-smart\package-lock.json:1045: "@supabase/functions-js": "2.118.0",
+D:\jprojects\soma-smart\soma-smart\package-lock.json:1046: "@supabase/postgrest-js": "2.118.0",
+D:\jprojects\soma-smart\soma-smart\package-lock.json:1047: "@supabase/realtime-js": "2.118.0",
+D:\jprojects\soma-smart\soma-smart\package-lock.json:1048: "@supabase/storage-js": "2.118.0"
+D:\jprojects\soma-smart\soma-smart\package.json:13: "@supabase/supabase-js": "^2.118.0",
+D:\jprojects\soma-smart\soma-smart\README.md:13: - Supabase PostgreSQL migrations, seed data, Row Level Security and storage policies.
+D:\jprojects\soma-smart\soma-smart\README.md:18: - Supabase Authentication, PostgreSQL and Storage
+D:\jprojects\soma-smart\soma-smart\README.md:25: - A Supabase project
+D:\jprojects\soma-smart\soma-smart\README.md:31: 3. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` using your Supabase project's project URL and publishable/anon key.
+D:\jprojects\soma-smart\soma-smart\README.md:32: 4. Apply the SQL migration in `supabase/migrations/202611040001_initial_schema.sql` using the Supabase SQL editor or Supabase CLI.
+D:\jprojects\soma-smart\soma-smart\README.md:35: The public pages render without Supabase credentials, but live library data and administrator features remain unavailable until configured. The service-role key must never be placed in frontend environment variables.
+D:\jprojects\soma-smart\soma-smart\README.md:40: 1. In Supabase Authentication, create the first user from the Supabase dashboard. Public user registration is not part of this application.
+D:\jprojects\soma-smart\soma-smart\README.md:59: - Contact messages and resource reports are rate-limited using client IP headers supplied by the Supabase API gateway. Confirm that `cf-connecting-ip` or `x-real-ip` is available in your deployment; submissions fail explicitly when the source cannot be verified.
+D:\jprojects\soma-smart\soma-smart\README.md:73: 2. Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in Vercel's environment settings.
+D:\jprojects\soma-smart\soma-smart\README.md:74: 3. Apply the migration to the production Supabase project and create the initial administrator.
+D:\jprojects\soma-smart\soma-smart\README.md:75: 4. Add the deployed domain to Supabase Authentication's allowed redirect URLs.
+D:\jprojects\soma-smart\soma-smart\README.md:78: The frontend uses only the Supabase publishable/anon key. Row Level Security and Storage policies are the authorization boundary; never expose a Supabase service-role key.
