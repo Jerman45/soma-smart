@@ -262,8 +262,7 @@ export async function appwriteUploadFile(
     APPWRITE_CONFIG.storage.bucketId,
     fileId,
     file,
-    undefined, // mimeType - Appwrite detects from file
-    ...filePermissions(status)
+    filePermissions(status)
   )
   if (progressCallback) progressCallback(100)
   return { fileId: $id }
