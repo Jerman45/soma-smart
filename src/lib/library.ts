@@ -6,7 +6,6 @@ import { isAppwriteModeEnabled } from './appwriteConfig'
 import { appwriteAccount } from './appwrite'
 import {
   getAppwriteCategories,
-  getAppwriteSubjects,
   getAppwriteResources,
   getAppwriteResource,
   getAppwriteFileViewUrl,
@@ -15,6 +14,7 @@ import {
   appwriteVerifyAdminMembership,
   getAppwriteDashboardStats,
   getAppwriteAdminProfiles,
+  appwriteDeleteFile,
   appwriteAddResource,
   appwriteUpdateResource,
   appwriteSetResourcePublished,
@@ -24,6 +24,8 @@ import {
 export { appwriteVerifyAdminMembership, appwriteGetCurrentUser } from './appwriteLibrary'
 import {
   pfCreateReport,
+  pfGetPublicSubjects,
+  pfGetAdminSubjects,
   pfSubmitContactMessage,
   pfTrackDownload,
   pfGetReports,
@@ -44,8 +46,17 @@ type ResourceRow = Database['public']['Tables']['resources']['Row']
 type ReportRow = Database['public']['Tables']['reports']['Row']
 type ContactMessageRow = Database['public']['Tables']['contact_messages']['Row']
 
-export type Category = CategoryRow & { resource_count: number }
+export type Category = CategoryRow & { resource_count: number | null }
 export type Subject = Pick<SubjectRow, 'id' | 'name' | 'academic_level' | 'is_active'>
+function isSubject(value: unknown): value is Subject {
+  return typeof value === 'object'
+    && value !== null
+    && 'id' in value && typeof value.id === 'string'
+    && 'name' in value && typeof value.name === 'string'
+    && 'academic_level' in value && typeof value.academic_level === 'string'
+    && 'is_active' in value && typeof value.is_active === 'boolean'
+}
+
 export type Resource = ResourceRow & {
   categories: Pick<CategoryRow, 'name'> | null
   subjects: Pick<SubjectRow, 'name'> | null
@@ -108,7 +119,17 @@ export async function getSubjects(includeInactive = false): Promise<Subject[]> {
     const list = includeInactive ? subjects : subjects.filter((subject) => subject.is_active)
     return [...list].sort((a, b) => a.name.localeCompare(b.name))
   }
-  if (isAppwriteModeEnabled()) return getAppwriteSubjects(includeInactive)
+  if (isAppwriteModeEnabled()) {
+    const result = includeInactive
+      ? await pfGetAdminSubjects(true)
+      : await pfGetPublicSubjects()
+    if (!result.ok) throw new Error(result.error || 'Subjects could not be loaded.')
+    const subjects = result.data?.subjects
+    if (!Array.isArray(subjects) || !subjects.every(isSubject)) {
+      throw new Error('The Appwrite subject service returned an invalid response.')
+    }
+    return subjects
+  }
   let query = client().from('subjects').select('id,name,academic_level,is_active').order('name')
   if (!includeInactive) query = query.eq('is_active', true)
   const { data, error } = await query
@@ -272,7 +293,7 @@ export async function setProfileRole(id: string, role: 'student' | 'admin'): Pro
     return
   }
   if (isAppwriteModeEnabled()) {
-    throw new Error('Profile role changes require Appwrite Functions (Stage 3). Not yet implemented.')
+    throw new Error('Administrator access is managed through Appwrite team membership. Change this account in the Appwrite Console.')
   }
   const { error } = await client().rpc('set_profile_role', { profile_uuid: id, new_role: role })
   if (error) failRequest('The account role could not be changed. Please try again.', error)
@@ -285,7 +306,9 @@ export async function setAdminProfileName(name: string): Promise<void> {
     return
   }
   if (isAppwriteModeEnabled()) {
-    throw new Error('Profile name changes require Appwrite Functions (Stage 3). Not yet implemented.')
+    if (!appwriteAccount) throw new Error('Appwrite authentication is not configured.')
+    await appwriteAccount.updateName(name.trim())
+    return
   }
   const { error } = await client().rpc('set_admin_profile_name', { new_full_name: name.trim() })
   if (error) failRequest('Your profile name could not be updated. Please try again.', error)
@@ -402,6 +425,19 @@ export type UploadProgress = { percent: number; status: string }
 export type UploadOptions = {
   signal: AbortSignal
   onProgress: (progress: UploadProgress) => void
+}
+
+function throwIfUploadCanceled(signal: AbortSignal): void {
+  if (signal.aborted) throw new DOMException('Upload canceled.', 'AbortError')
+}
+
+async function removeAppwriteUploads(fileIds: string[]): Promise<void> {
+  const results = await Promise.allSettled(fileIds.map(appwriteDeleteFile))
+  const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+  if (failures.length > 0) {
+    console.error('SOMA SMART temporary Appwrite file cleanup failed', failures.map((failure) => failure.reason))
+    throw new Error('The operation failed and an uploaded file could not be removed. Contact an administrator.')
+  }
 }
 
 function uploadStorageFile(
@@ -571,22 +607,36 @@ export async function addResource(input: {
     if (!awUser) throw new Error('Your administrator session has expired. Sign in again.')
     const isAdmin = await appwriteVerifyAdminMembership()
     if (!isAdmin) throw new Error('Access denied. Only authorized administrators can upload resources.')
-    const onProgress = (percent: number) => options.onProgress({ percent, status: 'Uploading…' })
-    const docFile = await appwriteUploadFile(input.file, input.published ? 'published' : 'draft', onProgress)
-    let coverId: string | null = null
-    if (input.coverImage) {
-      const covFile = await appwriteUploadFile(input.coverImage, input.published ? 'published' : 'draft', onProgress)
-      coverId = covFile.fileId
+    const uploadedFileIds: string[] = []
+    const onProgress = (percent: number) => options.onProgress({
+      percent,
+      status: options.signal.aborted ? 'Cancellation requested. Finishing the current file transfer…' : 'Uploading…',
+    })
+    try {
+      throwIfUploadCanceled(options.signal)
+      const docFile = await appwriteUploadFile(input.file, input.published ? 'published' : 'draft', onProgress)
+      uploadedFileIds.push(docFile.fileId)
+      throwIfUploadCanceled(options.signal)
+      let coverId: string | null = null
+      if (input.coverImage) {
+        const covFile = await appwriteUploadFile(input.coverImage, input.published ? 'published' : 'draft', onProgress)
+        uploadedFileIds.push(covFile.fileId)
+        coverId = covFile.fileId
+      }
+      throwIfUploadCanceled(options.signal)
+      options.onProgress({ percent: 97, status: 'Saving resource details.' })
+      await appwriteAddResource({
+        title: input.title, description: input.description, categoryId: input.categoryId, subjectId: input.subjectId,
+        academicLevel: input.academicLevel, classLevel: input.classLevel, academicYear: input.academicYear,
+        author: input.author, publisher: input.publisher, keywords: input.keywords,
+        fileId: docFile.fileId, coverFileId: coverId, published: input.published,
+        fileFormat: input.file.name.split('.').pop()?.toLowerCase() ?? 'pdf',
+        fileSize: input.file.size,
+      }, awUser.$id)
+    } catch (cause) {
+      await removeAppwriteUploads(uploadedFileIds)
+      throw cause
     }
-    await appwriteAddResource({
-      title: input.title, description: input.description, categoryId: input.categoryId, subjectId: input.subjectId,
-      academicLevel: input.academicLevel, classLevel: input.classLevel, academicYear: input.academicYear,
-      author: input.author, publisher: input.publisher, keywords: input.keywords,
-      fileId: docFile.fileId, coverFileId: coverId, published: input.published,
-      fileFormat: input.file.name.split('.').pop()?.toLowerCase() ?? 'pdf',
-      fileSize: input.file.size,
-    }, awUser.$id)
-    options.onProgress({ percent: 97, status: 'Saving resource details.' })
     return { title: input.title.trim() }
   }
   const database = client()
@@ -681,25 +731,50 @@ export async function updateResource(resource: Resource, input: {
     if (!isAdmin) throw new Error('Access denied. Only authorized administrators can update resources.')
     let newFileId: string | undefined
     let newCoverId: string | undefined
-    const onProgress = (percent: number) => options.onProgress({ percent, status: 'Uploading…' })
-    if (input.file) {
-      const docFile = await appwriteUploadFile(input.file, input.published ? 'published' : 'draft', onProgress)
-      newFileId = docFile.fileId
+    const uploadedFileIds: string[] = []
+    let resourceUpdateStarted = false
+    const onProgress = (percent: number) => options.onProgress({
+      percent,
+      status: options.signal.aborted ? 'Cancellation requested. Finishing the current file transfer…' : 'Uploading…',
+    })
+    try {
+      if (input.file) {
+        throwIfUploadCanceled(options.signal)
+        const docFile = await appwriteUploadFile(input.file, input.published ? 'published' : 'draft', onProgress)
+        uploadedFileIds.push(docFile.fileId)
+        newFileId = docFile.fileId
+      }
+      if (input.coverImage) {
+        throwIfUploadCanceled(options.signal)
+        const covFile = await appwriteUploadFile(input.coverImage, input.published ? 'published' : 'draft', onProgress)
+        uploadedFileIds.push(covFile.fileId)
+        newCoverId = covFile.fileId
+      }
+      throwIfUploadCanceled(options.signal)
+      options.onProgress({ percent: 97, status: 'Saving resource details.' })
+      resourceUpdateStarted = true
+      await appwriteUpdateResource({
+        id: resource.id,
+        title: input.title, description: input.description, categoryId: input.categoryId, subjectId: input.subjectId,
+        academicLevel: input.academicLevel, classLevel: input.classLevel, academicYear: input.academicYear,
+        author: input.author, publisher: input.publisher, keywords: input.keywords,
+        fileId: newFileId, coverFileId: input.removeCover ? null : newCoverId, published: input.published,
+        fileFormat: input.file?.name.split('.').pop()?.toLowerCase(),
+        fileSize: input.file?.size,
+      }, awUser.$id)
+    } catch (cause) {
+      if (!resourceUpdateStarted) await removeAppwriteUploads(uploadedFileIds)
+      throw cause
     }
-    if (input.coverImage) {
-      const covFile = await appwriteUploadFile(input.coverImage, input.published ? 'published' : 'draft', onProgress)
-      newCoverId = covFile.fileId
+    try {
+      if (newFileId && resource.file_path) await appwriteDeleteFile(resource.file_path)
+      if ((newCoverId || input.removeCover) && resource.cover_image_path) {
+        await appwriteDeleteFile(resource.cover_image_path)
+      }
+    } catch (cause) {
+      console.error('SOMA SMART previous Appwrite resource files could not be removed', cause)
+      throw new Error('The resource was updated, but a previous file could not be removed. Contact an administrator.')
     }
-    await appwriteUpdateResource({
-      id: resource.id,
-      title: input.title, description: input.description, categoryId: input.categoryId, subjectId: input.subjectId,
-      academicLevel: input.academicLevel, classLevel: input.classLevel, academicYear: input.academicYear,
-      author: input.author, publisher: input.publisher, keywords: input.keywords,
-      fileId: newFileId, coverFileId: input.removeCover ? null : newCoverId, published: input.published,
-      fileFormat: input.file?.name.split('.').pop()?.toLowerCase(),
-      fileSize: input.file?.size,
-    }, awUser.$id)
-    options.onProgress({ percent: 97, status: 'Saving resource details.' })
     return
   }
   const database = client()
@@ -847,7 +922,12 @@ export async function createSubject(name: string, academicLevel: string): Promis
     return
   }
   if (isAppwriteModeEnabled()) {
-    const result = await pfCreateSubject(name, academicLevel)
+    const appwriteLevel = academicLevel === 'Ordinary Level (O-Level)'
+      ? 'O-Level'
+      : academicLevel === 'Advanced Level (A-Level)'
+        ? 'A-Level'
+        : academicLevel
+    const result = await pfCreateSubject(name, appwriteLevel)
     if (!result.ok) {
       throw new Error(result.error || 'The subject could not be added.')
     }

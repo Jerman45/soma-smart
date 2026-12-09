@@ -51,6 +51,18 @@ Set `VITE_CONTACT_EMAIL` to an official support address to enable the contact li
 
 The auth trigger creates new profile rows with the non-privileged `student` role. Only an existing administrator can alter roles through policies.
 
+## Appwrite development backend (optional)
+
+Appwrite mode is enabled only by `VITE_APPWRITE_MODE=true` during local Vite development. Production builds use the Supabase backend.
+
+1. Deploy `functions/soma-public-api` and `functions/soma-admin-api` in the Appwrite project and note each function's actual ID.
+2. Set `VITE_APPWRITE_FUNCTION_PUBLIC_URL` and `VITE_APPWRITE_FUNCTION_ADMIN_URL` to `https://<region>.cloud.appwrite.io/v1/functions/<actual-function-id>`, copying each ID from the Appwrite Console. Do not append `/executions`.
+3. Configure the function runtime variables: `SOMA_APPWRITE_ENDPOINT`, `SOMA_APPWRITE_PROJECT_ID`, `SOMA_APPWRITE_API_KEY`, `SOMA_DATABASE_ID`, `SOMA_TEAM_ADMINS`, `SOMA_CORS_ORIGIN` (the exact HTTPS frontend origin), and the collection IDs required by each function. The public API also needs `SOMA_COLLECTION_SUBJECTS` to serve active subjects. Keep `SOMA_APPWRITE_API_KEY` in server-side Function settings only; never put it in `VITE_*` variables.
+4. Configure execution permissions for the intended callers. The admin function verifies administrator-team membership server-side even when a caller can invoke it.
+5. In the resources collection, ensure `download_count` is an integer attribute with default `0` and minimum `0`. The popular-resource query needs a Key index on `status` ascending and `download_count` descending. In the downloads collection, ensure `resource_id` has a Key index for download-count reconciliation. Attribute defaults do not backfill existing documents; verify existing values before enabling popular sorting.
+
+If a function ID is missing or incorrect, Appwrite returns “Function with the requested ID could not be found” and admin operations that use that function remain unavailable.
+
 ## Storage and access
 
 - The migration creates private `documents` and `covers` buckets with 50 MiB and 5 MiB limits, respectively.

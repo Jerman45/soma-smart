@@ -13,15 +13,27 @@ const config = {
     subjects: process.env.SOMA_COLLECTION_SUBJECTS || '',
     resources: process.env.SOMA_COLLECTION_RESOURCES || '',
   },
-  corsOrigin: process.env.SOMA_CORS_ORIGIN || '*',
+  corsOrigin: process.env.SOMA_CORS_ORIGIN?.trim() || '',
+}
+
+function isValidCorsOrigin(origin) {
+  try {
+    const parsed = new URL(origin)
+    const localHttp = parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
+    return parsed.origin === origin && (parsed.protocol === 'https:' || localHttp)
+  } catch {
+    return false
+  }
 }
 
 function corsHeaders() {
-  return {
-    'Access-Control-Allow-Origin': config.corsOrigin,
+  const headers = {
     'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Appwrite-JWT',
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization',
+    Vary: 'Origin',
   }
+  if (isValidCorsOrigin(config.corsOrigin)) headers['Access-Control-Allow-Origin'] = config.corsOrigin
+  return headers
 }
 
 function send(res, status, body) {
@@ -48,6 +60,7 @@ function missingConfig() {
   if (!config.apiKey) missing.push('SOMA_APPWRITE_API_KEY')
   if (!config.databaseId) missing.push('SOMA_DATABASE_ID')
   if (!config.adminTeamId) missing.push('SOMA_TEAM_ADMINS')
+  if (!isValidCorsOrigin(config.corsOrigin)) missing.push('SOMA_CORS_ORIGIN (exact HTTPS frontend origin)')
   if (!config.collections.reports) missing.push('SOMA_COLLECTION_REPORTS')
   if (!config.collections.contact) missing.push('SOMA_COLLECTION_CONTACT_MESSAGES')
   if (!config.collections.categories) missing.push('SOMA_COLLECTION_CATEGORIES')
@@ -57,7 +70,10 @@ function missingConfig() {
 }
 
 async function requireAdmin(req) {
-  const jwt = req.headers['x-appwrite-jwt'] || req.headers['X-Appwrite-JWT']
+  const authorization = req.headers.authorization || req.headers.Authorization || ''
+  const jwt = req.headers['x-appwrite-jwt']
+    || req.headers['X-Appwrite-JWT']
+    || (authorization.startsWith('Bearer ') ? authorization.slice(7) : '')
   if (!jwt) return { ok: false, status: 401, error: 'Missing admin JWT.' }
 
   const userClient = new Client().setEndpoint(config.endpoint).setProject(config.projectId).setJWT(jwt)
@@ -73,7 +89,7 @@ async function requireAdmin(req) {
   const teams = new Teams(adminClient)
   try {
     const memberships = await teams.listMemberships(config.adminTeamId, [Query.equal('userId', user.$id)])
-    const isAdmin = memberships.memberships?.some((m) => m.userId === user.$id)
+    const isAdmin = memberships.memberships?.some((m) => m.userId === user.$id && m.confirm === true)
     if (!isAdmin) return { ok: false, status: 403, error: 'Administrator access required.' }
   } catch {
     return { ok: false, status: 403, error: 'Administrator access could not be verified.' }
@@ -196,6 +212,18 @@ export default async ({ req, res, log, error }) => {
       if (refs.total > 0) return send(res, 409, { error: 'Category is assigned to resources and cannot be removed.' })
       await db.deleteDocument(config.databaseId, config.collections.categories, id)
       return send(res, 200, { ok: true })
+    }
+
+    // GET /subjects
+    if (method === 'GET' && path === '/subjects') {
+      const includeInactive = req.query?.include_inactive === 'true'
+      const queries = [
+        Query.orderAsc('name'),
+        Query.limit(1000),
+        ...(!includeInactive ? [Query.equal('is_active', true)] : []),
+      ]
+      const result = await db.listDocuments(config.databaseId, config.collections.subjects, queries)
+      return send(res, 200, { subjects: result.documents.map(mapDoc) })
     }
 
     // POST /subjects

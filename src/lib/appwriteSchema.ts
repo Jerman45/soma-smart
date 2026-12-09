@@ -99,7 +99,11 @@ function safeStringArray(doc: AppwriteDocument, key: string): string[] {
   return val.map((v) => String(v))
 }
 
-export function mapResource(doc: AppwriteDocument): Resource {
+export function mapResource(
+  doc: AppwriteDocument,
+  categoryName: string | null = null,
+  subjectName: string | null = null,
+): Resource {
   const f = APPWRITE_SCHEMA.fields.resources
   const status = safeString(doc, f.status) ?? 'draft'
   return {
@@ -124,8 +128,8 @@ export function mapResource(doc: AppwriteDocument): Resource {
     modified_by: null,
     created_at: safeString(doc, f.createdAt) ?? '',
     updated_at: safeString(doc, f.updatedAt) ?? '',
-    categories: null,
-    subjects: null,
+    categories: categoryName ? { name: categoryName } : null,
+    subjects: subjectName ? { name: subjectName } : null,
   }
 }
 
@@ -139,17 +143,22 @@ export function mapCategory(doc: AppwriteDocument): Category {
     icon: null,
     is_active: typeof rawActive === 'boolean' ? rawActive : true,
     created_at: safeString(doc, f.createdAt) ?? '',
-    resource_count: 0,
+    resource_count: null,
   }
 }
 
 export function mapSubject(doc: AppwriteDocument): Subject {
   const f = APPWRITE_SCHEMA.fields.subjects
   const rawActive = doc[f.isActive]
+  const rawLevel = safeString(doc, f.academicLevel) ?? ''
   return {
     id: safeString(doc, f.id) ?? '',
     name: safeString(doc, f.name) ?? '',
-    academic_level: safeString(doc, f.academicLevel) ?? '',
+    academic_level: rawLevel === 'O-Level'
+      ? 'Ordinary Level (O-Level)'
+      : rawLevel === 'A-Level'
+        ? 'Advanced Level (A-Level)'
+        : rawLevel,
     is_active: typeof rawActive === 'boolean' ? rawActive : true,
   }
 }

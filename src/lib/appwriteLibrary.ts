@@ -13,6 +13,7 @@ import {
   mapProfile,
   type AppwriteDocument,
 } from './appwriteSchema'
+import { pfGetAdminSubjects, pfGetPublicSubjects, pfTrackDownload } from './appwriteFunctions'
 import type {
   Category,
   Resource,
@@ -25,6 +26,17 @@ import type {
 import { Query, Permission, Role, ID } from 'appwrite'
 
 const f = APPWRITE_SCHEMA.fields
+const categoryNameAliases: Record<string, string[]> = {
+  'past examination papers': ['past papers'],
+}
+
+function categoryNameMatches(categoryName: string, requestedName: string): boolean {
+  const category = categoryName.trim().toLowerCase()
+  const requested = requestedName.trim().toLowerCase()
+  return category === requested
+    || categoryNameAliases[requested]?.includes(category) === true
+    || categoryNameAliases[category]?.includes(requested) === true
+}
 
 function requireAppwrite() {
   if (!isAppwriteModeEnabled()) {
@@ -67,6 +79,17 @@ function filePermissions(status: string): string[] {
     Permission.write(Role.team(APPWRITE_CONFIG.team.admins)),
     Permission.delete(Role.team(APPWRITE_CONFIG.team.admins)),
   ].flat()
+}
+
+async function updateResourceFilePermissions(fileIds: Array<string | null | undefined>, status: string): Promise<void> {
+  const uniqueFileIds = [...new Set(fileIds.filter((fileId): fileId is string => Boolean(fileId)))]
+  for (const fileId of uniqueFileIds) {
+    await appwriteStorage!.updateFile({
+      bucketId: APPWRITE_CONFIG.storage.bucketId,
+      fileId,
+      permissions: filePermissions(status),
+    })
+  }
 }
 
 // ── Categories ──────────────────────────────────────────────
@@ -145,6 +168,12 @@ export async function getAppwriteResources(filters: ResourceFilters = {}): Promi
   requireAppwrite()
   const pageSize = filters.limit ?? 12
   const page = filters.page ?? 0
+  const categories = await getAppwriteCategories(Boolean(filters.includeUnpublished))
+  const selectedCategory = filters.category
+    ? categories.find((category) => category.id === filters.category)
+      ?? categories.find((category) => categoryNameMatches(category.name, filters.category!))
+    : undefined
+  if (filters.category && !selectedCategory) return { items: [], count: 0 }
   const queries: string[] = [Query.limit(pageSize), Query.offset(page * pageSize)]
 
   // Default to published-only unless includeUnpublished is set
@@ -156,7 +185,7 @@ export async function getAppwriteResources(filters: ResourceFilters = {}): Promi
     queries.push(Query.search(f.resources.title, filters.q.trim()))
   }
   if (filters.category) {
-    queries.push(Query.equal(f.resources.categoryId, filters.category))
+    queries.push(Query.equal(f.resources.categoryId, selectedCategory!.id))
   }
   if (filters.subject) {
     queries.push(Query.equal(f.resources.subjectId, filters.subject))
@@ -184,23 +213,64 @@ export async function getAppwriteResources(filters: ResourceFilters = {}): Promi
     APPWRITE_CONFIG.collections.resources,
     queries
   )
-  return { items: documents.map(mapResource), count: total }
+  if (documents.length === 0) return { items: [], count: total }
+
+  const subjectResult = filters.includeUnpublished
+    ? await pfGetAdminSubjects(true)
+    : await pfGetPublicSubjects()
+  if (!subjectResult.ok || !Array.isArray(subjectResult.data?.subjects)) {
+    throw new Error(subjectResult.error || 'Subjects could not be loaded.')
+  }
+  const categoryNames = new Map<string, string>(categories.map((category) => [category.id, category.name]))
+  const subjectNames = new Map<string, string>(
+    subjectResult.data.subjects
+      .filter((subject: unknown): subject is { id: string; name: string } =>
+        typeof subject === 'object'
+        && subject !== null
+        && 'id' in subject && typeof subject.id === 'string'
+        && 'name' in subject && typeof subject.name === 'string')
+      .map((subject: { id: string; name: string }) => [subject.id, subject.name])
+  )
+  return {
+    items: documents.map((doc) => {
+      const categoryId = typeof doc[f.resources.categoryId] === 'string' ? doc[f.resources.categoryId] as string : ''
+      const subjectId = typeof doc[f.resources.subjectId] === 'string' ? doc[f.resources.subjectId] as string : ''
+      return mapResource(doc, categoryNames.get(categoryId) ?? null, subjectNames.get(subjectId) ?? null)
+    }),
+    count: total,
+  }
 }
 
 export async function getAppwriteResource(id: string): Promise<Resource | null> {
   requireAppwrite()
+  let raw: AppwriteDocument
   try {
-    const doc = await appwriteDatabases!.getDocument(
+    raw = await appwriteDatabases!.getDocument(
       APPWRITE_CONFIG.databaseId,
       APPWRITE_CONFIG.collections.resources,
       id
-    )
-    const resource = mapResource(doc as AppwriteDocument)
-    if (resource.status !== 'published') return null
-    return resource
-  } catch {
-    return null
+    ) as AppwriteDocument
+  } catch (cause) {
+    if (typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 404) return null
+    throw cause
   }
+  const resource = mapResource(raw)
+  if (resource.status !== 'published') return null
+  const [categories, subjectResult] = await Promise.all([
+    getAppwriteCategories(),
+    pfGetPublicSubjects(),
+  ])
+  if (!subjectResult.ok || !Array.isArray(subjectResult.data?.subjects)) {
+    throw new Error(subjectResult.error || 'Subjects could not be loaded.')
+  }
+  const categoryName = categories.find((category) => category.id === resource.category_id)?.name ?? null
+  const subjectName = subjectResult.data.subjects.find((subject: unknown) =>
+    typeof subject === 'object'
+    && subject !== null
+    && 'id' in subject && subject.id === resource.subject_id
+    && 'name' in subject
+    && typeof subject.name === 'string')?.name ?? null
+  return mapResource(raw, categoryName, subjectName)
 }
 
 // ── Storage / Files ─────────────────────────────────────────
@@ -228,6 +298,8 @@ export async function appwriteDownloadResourceFile(resource: Pick<Resource, 'id'
   const response = await fetch(downloadUrl)
   if (!response.ok) throw new Error('The document could not be downloaded. Please try again.')
   const file = await response.blob()
+  const tracking = await pfTrackDownload(resource.id)
+  if (!tracking.ok) console.error('SOMA SMART download tracking failed', tracking.error)
   const objectUrl = URL.createObjectURL(file)
   const anchor = document.createElement('a')
   anchor.href = objectUrl
@@ -237,7 +309,7 @@ export async function appwriteDownloadResourceFile(resource: Pick<Resource, 'id'
   anchor.click()
   anchor.remove()
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
-  return true
+  return tracking.ok
 }
 
 // ── Upload file to Appwrite Storage ─────────────────────────
@@ -249,23 +321,21 @@ export async function appwriteUploadFile(
 ): Promise<{ fileId: string }> {
   requireAppwrite()
   const fileId = ID.unique()
-
-  // Simulate progress for UI compatibility (Appwrite SDK createFile has no progress events)
-  if (progressCallback) progressCallback(25)
-  await new Promise((r) => setTimeout(r, 150))
-  if (progressCallback) progressCallback(50)
-  await new Promise((r) => setTimeout(r, 150))
-  if (progressCallback) progressCallback(75)
-  await new Promise((r) => setTimeout(r, 150))
-
-  const { $id } = await appwriteStorage!.createFile(
-    APPWRITE_CONFIG.storage.bucketId,
+  progressCallback?.(0)
+  const { $id } = await appwriteStorage!.createFile({
+    bucketId: APPWRITE_CONFIG.storage.bucketId,
     fileId,
     file,
-    filePermissions(status)
-  )
+    permissions: filePermissions(status),
+    onProgress: (progress) => progressCallback?.(progress.progress),
+  })
   if (progressCallback) progressCallback(100)
   return { fileId: $id }
+}
+
+export async function appwriteDeleteFile(fileId: string): Promise<void> {
+  requireAppwrite()
+  await appwriteStorage!.deleteFile(APPWRITE_CONFIG.storage.bucketId, fileId)
 }
 
 // ── Admin: Auth & Team Verification ─────────────────────────
@@ -281,7 +351,7 @@ export async function appwriteVerifyAdminMembership(): Promise<boolean> {
     const memberships = await appwriteAccount!.listMemberships()
     const teamIds = memberships.memberships.map((m) => m.teamId)
     const expectedTeam = APPWRITE_CONFIG.team.admins
-    const matched = memberships.memberships.some((m) => m.teamId === expectedTeam)
+    const matched = memberships.memberships.some((m) => m.teamId === expectedTeam && m.confirm === true)
     if (import.meta.env.DEV) {
       console.info('[SOMA SMART auth diag] membership check', {
         membershipCount: memberships.total ?? memberships.memberships.length,
@@ -317,7 +387,7 @@ export async function getAppwriteDashboardStats(): Promise<AdminDashboardStats> 
     APPWRITE_CONFIG.collections.resources,
     [Query.limit(10000)]
   )
-  const resources = documents.map(mapResource)
+  const resources = documents.map((doc) => mapResource(doc))
   return {
     total_resources: resources.length,
     published_resources: resources.filter((r) => r.status === 'published').length,
@@ -350,6 +420,21 @@ export async function appwriteUpdateResource(input: {
 }, userId: string): Promise<void> {
   requireAppwrite()
   const status = input.published ? 'published' : 'draft'
+  const existing = await appwriteDatabases!.getDocument(
+    APPWRITE_CONFIG.databaseId,
+    APPWRITE_CONFIG.collections.resources,
+    input.id
+  ) as AppwriteDocument
+  const fileId = input.fileId ?? (typeof existing[f.resources.fileId] === 'string' ? existing[f.resources.fileId] as string : null)
+  const coverFileId = input.coverFileId === undefined
+    ? typeof existing[f.resources.coverFileId] === 'string' ? existing[f.resources.coverFileId] as string : null
+    : input.coverFileId
+  const removedFileIds = [
+    existing[f.resources.fileId],
+    existing[f.resources.coverFileId],
+  ].filter((oldId): oldId is string => typeof oldId === 'string' && oldId !== fileId && oldId !== coverFileId)
+  await updateResourceFilePermissions(removedFileIds, 'draft')
+  if (!input.published) await updateResourceFilePermissions([fileId, coverFileId], status)
   const data: AppwriteDocument = {
     [f.resources.title]: input.title.trim(),
     [f.resources.description]: input.description.trim() || null,
@@ -379,6 +464,7 @@ export async function appwriteUpdateResource(input: {
     data,
     resourceDocumentPermissions(status)
   )
+  if (input.published) await updateResourceFilePermissions([fileId, coverFileId], status)
 }
 
 export async function appwriteAddResource(input: {
@@ -425,6 +511,14 @@ export async function appwriteAddResource(input: {
 export async function appwriteSetResourcePublished(id: string, published: boolean): Promise<void> {
   requireAppwrite()
   const status = published ? 'published' : 'draft'
+  const resource = await appwriteDatabases!.getDocument(
+    APPWRITE_CONFIG.databaseId,
+    APPWRITE_CONFIG.collections.resources,
+    id
+  ) as AppwriteDocument
+  const fileIds = [resource[f.resources.fileId], resource[f.resources.coverFileId]]
+    .map((fileId) => typeof fileId === 'string' ? fileId : null)
+  if (!published) await updateResourceFilePermissions(fileIds, status)
   const data: AppwriteDocument = {
     [f.resources.status]: status,
     ...(published ? { [f.resources.publishedAt]: new Date().toISOString() } : {}),
@@ -436,20 +530,35 @@ export async function appwriteSetResourcePublished(id: string, published: boolea
     data,
     resourceDocumentPermissions(status)
   )
+  if (published) await updateResourceFilePermissions(fileIds, status)
 }
 
 export async function appwriteDeleteResource(id: string, fileId?: string, coverFileId?: string): Promise<void> {
   requireAppwrite()
+  await updateResourceFilePermissions([fileId, coverFileId], 'draft')
   await appwriteDatabases!.deleteDocument(
     APPWRITE_CONFIG.databaseId,
     APPWRITE_CONFIG.collections.resources,
     id
   )
+  const cleanupFailures: unknown[] = []
   if (fileId) {
-    await appwriteStorage!.deleteFile(APPWRITE_CONFIG.storage.bucketId, fileId).catch(() => undefined)
+    try {
+      await appwriteStorage!.deleteFile(APPWRITE_CONFIG.storage.bucketId, fileId)
+    } catch (cause) {
+      cleanupFailures.push(cause)
+    }
   }
   if (coverFileId) {
-    await appwriteStorage!.deleteFile(APPWRITE_CONFIG.storage.bucketId, coverFileId).catch(() => undefined)
+    try {
+      await appwriteStorage!.deleteFile(APPWRITE_CONFIG.storage.bucketId, coverFileId)
+    } catch (cause) {
+      cleanupFailures.push(cause)
+    }
+  }
+  if (cleanupFailures.length > 0) {
+    console.error('SOMA SMART deleted resource files could not be fully cleaned up', cleanupFailures)
+    throw new Error('The resource record was deleted, but an associated file could not be removed. Contact an administrator.')
   }
 }
 

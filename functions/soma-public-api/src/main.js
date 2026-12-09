@@ -10,16 +10,29 @@ const config = {
     contact: process.env.SOMA_COLLECTION_CONTACT_MESSAGES || '',
     downloads: process.env.SOMA_COLLECTION_DOWNLOADS || '',
     resources: process.env.SOMA_COLLECTION_RESOURCES || '',
+    subjects: process.env.SOMA_COLLECTION_SUBJECTS || '',
   },
-  corsOrigin: process.env.SOMA_CORS_ORIGIN || '*',
+  corsOrigin: process.env.SOMA_CORS_ORIGIN?.trim() || '',
+}
+
+function isValidCorsOrigin(origin) {
+  try {
+    const parsed = new URL(origin)
+    const localHttp = parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
+    return parsed.origin === origin && (parsed.protocol === 'https:' || localHttp)
+  } catch {
+    return false
+  }
 }
 
 function getCorsHeaders() {
-  return {
-    'Access-Control-Allow-Origin': config.corsOrigin,
+  const headers = {
     'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Appwrite-JWT',
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization',
+    Vary: 'Origin',
   }
+  if (isValidCorsOrigin(config.corsOrigin)) headers['Access-Control-Allow-Origin'] = config.corsOrigin
+  return headers
 }
 
 function withCors(res, status, body) {
@@ -50,6 +63,7 @@ function missingConfig() {
   if (!config.projectId) missing.push('SOMA_APPWRITE_PROJECT_ID or APPWRITE_FUNCTION_PROJECT_ID')
   if (!config.apiKey) missing.push('SOMA_APPWRITE_API_KEY')
   if (!config.databaseId) missing.push('SOMA_DATABASE_ID')
+  if (!isValidCorsOrigin(config.corsOrigin)) missing.push('SOMA_CORS_ORIGIN (exact HTTPS frontend origin)')
   if (!config.collections.reports) missing.push('SOMA_COLLECTION_REPORTS')
   if (!config.collections.contact) missing.push('SOMA_COLLECTION_CONTACT_MESSAGES')
   if (!config.collections.downloads) missing.push('SOMA_COLLECTION_DOWNLOADS')
@@ -87,6 +101,24 @@ export default async ({ req, res, log, error }) => {
   const db = new Databases(client)
 
   try {
+    if (method === 'GET' && path === '/subjects') {
+      if (!config.collections.subjects) {
+        return withCors(res, 503, { error: 'Public subjects are not configured.' })
+      }
+      const result = await db.listDocuments(config.databaseId, config.collections.subjects, [
+        Query.equal('is_active', true),
+        Query.orderAsc('name'),
+        Query.limit(1000),
+      ])
+      const subjects = result.documents.map(({ $id, $createdAt, $updatedAt, ...subject }) => ({
+        id: $id,
+        created_at: $createdAt,
+        updated_at: $updatedAt,
+        ...subject,
+      }))
+      return withCors(res, 200, { subjects })
+    }
+
     if (method === 'POST' && path === '/reports') {
       const body = parseBody(req)
       if (!body) return withCors(res, 400, { error: 'Invalid JSON body.' })
@@ -156,12 +188,17 @@ export default async ({ req, res, log, error }) => {
 
       await db.createDocument(config.databaseId, config.collections.downloads, ID.unique(), {
         resource_id: resourceId,
-      }).catch(() => undefined)
+      })
 
       const currentCount = Number(resource.download_count || 0)
+      const downloads = await db.listDocuments(config.databaseId, config.collections.downloads, [
+        Query.equal('resource_id', resourceId),
+        Query.limit(1),
+      ])
+      const nextCount = Math.max(currentCount + 1, downloads.total)
       await db.updateDocument(config.databaseId, config.collections.resources, resourceId, {
-        download_count: currentCount + 1,
-      }).catch(() => undefined)
+        download_count: nextCount,
+      })
 
       return withCors(res, 200, { ok: true })
     }

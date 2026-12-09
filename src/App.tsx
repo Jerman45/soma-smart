@@ -186,13 +186,17 @@ function Footer() {
 }
 
 function ConfigNotice() {
-  if (supabaseConfigured) return null
+  if (supabaseConfigured || isAppwriteModeEnabled()) return null
   return (
     <div className="config-notice" role="status">
       <CircleHelp size={18} />
       <p><strong>Connect your library database</strong><br />Add the Supabase URL and anon key to <code>.env.local</code>, then apply the included migration to load live resources.</p>
     </div>
   )
+}
+
+function hasLibraryBackend() {
+  return supabaseConfigured || isDemoModeEnabled() || isAppwriteModeEnabled()
 }
 
 function ResourceCover({ resource, large = false }: { resource: Resource; large?: boolean }) {
@@ -247,7 +251,7 @@ function ResourceCard({ resource }: { resource: Resource }) {
     setDownloadNotice('')
     try {
       const tracked = await downloadResourceFile(resource)
-      if (!tracked) setDownloadNotice('Download started. The download count may take time to update.')
+      if (!tracked) setDownloadNotice('Download started, but its download count could not be updated.')
     } catch (cause) {
       setDownloadError(readableError(cause))
     } finally { setDownloading(false) }
@@ -283,9 +287,13 @@ function HomePage() {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    if (!supabaseConfigured && !isDemoModeEnabled()) return
+    if (!hasLibraryBackend()) return
     let active = true
-    Promise.all([getCategories(), getResources({ limit: 4, sort: 'recent' }), getResources({ limit: 4, sort: 'popular' })])
+    const popularRequest = getResources({ limit: 4, sort: 'popular' }).catch((cause: unknown) => {
+      if (active) setError(`Popular resources are unavailable: ${readableError(cause)}`)
+      return { items: [], count: 0 }
+    })
+    Promise.all([getCategories(), getResources({ limit: 4, sort: 'recent' }), popularRequest])
       .then(([nextCategories, nextResources, nextPopular]) => {
         if (active) {
           setCategories(nextCategories)
@@ -350,7 +358,7 @@ function HomePage() {
           <div className="section-heading"><div><span className="eyebrow eyebrow-dark">FRESH FROM THE LIBRARY</span><h2>Recently added</h2><p>New learning materials, ready to explore.</p></div><Link className="text-link" to="/library?sort=recent">Explore the library <ArrowRight size={16} /></Link></div>
           {resources.length > 0
             ? <div className="resource-grid">{resources.map((resource) => <ResourceCard key={resource.id} resource={resource} />)}</div>
-            : <div className="empty-resources"><span className="empty-icon"><BookOpen size={22} /></span><div><strong>{supabaseConfigured ? 'Your next great resource is on its way.' : 'A whole library is waiting to be connected.'}</strong><p>{supabaseConfigured ? 'Check back soon for new learning materials.' : 'Connect Supabase to publish and discover real learning resources.'}</p></div><Link className="text-link" to="/library">Browse library <ArrowRight size={16} /></Link></div>}
+            : <div className="empty-resources"><span className="empty-icon"><BookOpen size={22} /></span><div><strong>{hasLibraryBackend() ? 'Your next great resource is on its way.' : 'A whole library is waiting to be connected.'}</strong><p>{hasLibraryBackend() ? 'Check back soon for new learning materials.' : 'Connect a library database to publish and discover real learning resources.'}</p></div><Link className="text-link" to="/library">Browse library <ArrowRight size={16} /></Link></div>}
         </div>
       </section>
 
@@ -387,7 +395,7 @@ function LibraryPage() {
   const [categories, setCategories] = useState<Category[]>([])
   const [subjects, setSubjects] = useState<Subject[]>([])
   const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(supabaseConfigured || isDemoModeEnabled())
+  const [loading, setLoading] = useState(hasLibraryBackend())
   const [error, setError] = useState('')
   const [page, setPage] = useState(0)
 
@@ -403,7 +411,7 @@ function LibraryPage() {
   const activeCategory = categories.find((category) => category.name === filters.category || category.id === filters.category)
 
   useEffect(() => {
-    if (!supabaseConfigured && !isDemoModeEnabled()) return
+    if (!hasLibraryBackend()) return
     let active = true
     Promise.all([
       getResources({ ...filters, page, limit: 12 }),
@@ -448,12 +456,12 @@ function LibraryPage() {
   const hasFilters = Object.entries(filters).some(([key, value]) => key !== 'sort' && value) || filters.sort !== 'recent'
 
   return <main className="library-page">
-    <div className="page-banner"><div className="section-wrap"><span className="eyebrow eyebrow-dark">{activeCategory ? 'EXPLORE A COLLECTION' : 'THE SOMA SMART LIBRARY'}</span><h1>{activeCategory ? <>{activeCategory.name}<br /><em>for your journey.</em></> : <>Find what moves<br /><em>you forward.</em></>}</h1><p>{activeCategory?.description ?? 'Free textbooks, past papers, notes and more — carefully gathered for your learning journey.'}</p>{activeCategory && <span className="category-total">{activeCategory.resource_count.toLocaleString()} published {activeCategory.resource_count === 1 ? 'resource' : 'resources'}</span>}</div></div>
+    <div className="page-banner"><div className="section-wrap"><span className="eyebrow eyebrow-dark">{activeCategory ? 'EXPLORE A COLLECTION' : 'THE SOMA SMART LIBRARY'}</span><h1>{activeCategory ? <>{activeCategory.name}<br /><em>for your journey.</em></> : <>Find what moves<br /><em>you forward.</em></>}</h1><p>{activeCategory?.description ?? 'Free textbooks, past papers, notes and more — carefully gathered for your learning journey.'}</p>{activeCategory && typeof activeCategory.resource_count === 'number' && <span className="category-total">{activeCategory.resource_count.toLocaleString()} published {activeCategory.resource_count === 1 ? 'resource' : 'resources'}</span>}</div></div>
     <div className="section-wrap library-content">
       <form className="library-search" key={filters.q} role="search" onSubmit={submitSearch}><Search size={19} /><input name="q" defaultValue={filters.q} placeholder="Search titles, subjects or keywords" aria-label="Search resources" /><button className="button button-primary" type="submit">Search</button></form>
       <div className="library-toolbar"><div className="filter-title"><Filter size={17} /><strong>Refine your search</strong></div><span className="result-count">{loading ? 'Searching…' : `${total} ${total === 1 ? 'resource' : 'resources'} found`}</span></div>
       <div className="filter-row">
-        <label><span>Category</span><select value={activeCategory?.name ?? ''} onChange={(event) => changeFilter('category', event.target.value)}><option value="">All categories</option>{categories.map((category) => <option value={category.name} key={category.id}>{category.name}</option>)}</select><ChevronDown size={14} /></label>
+        <label><span>Category</span><select value={activeCategory?.id ?? ''} onChange={(event) => changeFilter('category', event.target.value)}><option value="">All categories</option>{categories.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select><ChevronDown size={14} /></label>
         <label><span>Subject</span><select value={filters.subject} onChange={(event) => changeFilter('subject', event.target.value)}><option value="">All subjects</option>{subjects.map((subject) => <option value={subject.id} key={subject.id}>{subject.name}</option>)}</select><ChevronDown size={14} /></label>
         <label><span>Level</span><select value={filters.level} onChange={(event) => changeFilter('level', event.target.value)}><option value="">All levels</option>{academicLevels.map((level) => <option key={level}>{level}</option>)}</select><ChevronDown size={14} /></label>
         <label><span>Class</span><select value={filters.classLevel} onChange={(event) => changeFilter('class', event.target.value)}><option value="">All classes</option>{classLevels.map((level) => <option key={level}>{level}</option>)}</select><ChevronDown size={14} /></label>
@@ -462,12 +470,12 @@ function LibraryPage() {
       </div>
       {hasFilters && <button className="clear-filters" type="button" onClick={clearFilters}>Clear all filters <X size={14} /></button>}
       {hasFilters && <div className="active-filter-list" aria-label="Active filters">{filters.q && <button type="button" onClick={() => changeFilter('q', '')}>“{filters.q}” <X size={12} /></button>}{activeCategory && <button type="button" onClick={() => changeFilter('category', '')}>{activeCategory.name} <X size={12} /></button>}{filters.subject && <button type="button" onClick={() => changeFilter('subject', '')}>{subjects.find((subject) => subject.id === filters.subject)?.name ?? 'Subject'} <X size={12} /></button>}{filters.level && <button type="button" onClick={() => changeFilter('level', '')}>{filters.level} <X size={12} /></button>}{filters.classLevel && <button type="button" onClick={() => changeFilter('class', '')}>{filters.classLevel} <X size={12} /></button>}{filters.year && <button type="button" onClick={() => changeFilter('year', '')}>{filters.year} <X size={12} /></button>}</div>}
-      {!supabaseConfigured && !isDemoModeEnabled() && <ConfigNotice />}
+      {!hasLibraryBackend() && <ConfigNotice />}
       {isDemoModeEnabled() && <p className="success-message" role="status"><Check size={16} /> Demo Mode is active — browsing sample library data (local only).</p>}
       {error && <div className="error-panel" role="alert">{error}</div>}
       {loading ? <div className="loading-grid" aria-label="Loading resources">{Array.from({ length: 6 }, (_, index) => <div className="skeleton-card" key={index}><div></div><span></span><span></span></div>)}</div>
         : items.length ? <div className="resource-grid library-resource-grid">{items.map((resource) => <ResourceCard key={resource.id} resource={resource} />)}</div>
-          : <div className="library-empty"><span className="empty-icon"><Search size={22} /></span><h2>{supabaseConfigured || isDemoModeEnabled() ? 'No resources found just yet.' : 'Your library will be right here.'}</h2><p>{supabaseConfigured || isDemoModeEnabled() ? 'Try changing your search or clearing one of the filters.' : 'Connect your Supabase project to search and browse published resources.'}</p>{hasFilters && <button className="button button-secondary" type="button" onClick={clearFilters}>Clear filters</button>}</div>}
+          : <div className="library-empty"><span className="empty-icon"><Search size={22} /></span><h2>{hasLibraryBackend() ? 'No resources found just yet.' : 'Your library will be right here.'}</h2><p>{hasLibraryBackend() ? 'Try changing your search or clearing one of the filters.' : 'Connect a library database to search and browse published resources.'}</p>{hasFilters && <button className="button button-secondary" type="button" onClick={clearFilters}>Clear filters</button>}</div>}
       {total > 12 && <div className="pagination"><button type="button" disabled={page === 0 || loading} onClick={() => { setLoading(true); setPage((current) => current - 1); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Previous</button><span>Page {page + 1} of {Math.ceil(total / 12)}</span><button type="button" disabled={(page + 1) * 12 >= total || loading} onClick={() => { setLoading(true); setPage((current) => current + 1); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Next</button></div>}
     </div>
   </main>
@@ -478,7 +486,7 @@ function ResourcePage() {
   const [resource, setResource] = useState<Resource | null>(null)
   const [signedUrl, setSignedUrl] = useState('')
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(supabaseConfigured || isDemoModeEnabled())
+  const [loading, setLoading] = useState(hasLibraryBackend())
   const [downloading, setDownloading] = useState(false)
   const [downloadNotice, setDownloadNotice] = useState('')
   const [relatedResources, setRelatedResources] = useState<Resource[]>([])
@@ -490,7 +498,7 @@ function ResourcePage() {
 
   useEffect(() => {
     let active = true
-    if (!supabaseConfigured && !isDemoModeEnabled()) return
+    if (!hasLibraryBackend()) return
     getResource(id).then(async (item) => {
       if (!item) return
       const url = await getSignedFileUrl(item.file_path)
@@ -715,6 +723,7 @@ function AdminLoginPage() {
         const appwriteError = cause as { code?: number; type?: string; message?: string }
         const message = String(appwriteError?.message ?? '').toLowerCase()
         const sessionConflict = appwriteError?.code === 401 && message.includes('session is active')
+        const projectPaused = message.includes('project is paused') || message.includes('project is inactive')
         if (sessionConflict) {
           try {
             const isAdmin = await appwriteVerifyAdminMembership()
@@ -731,9 +740,11 @@ function AdminLoginPage() {
             console.error('SOMA SMART active-session membership verification failed', membershipCause)
           }
         }
-        setError(sessionConflict
-          ? 'An active session already exists. Please refresh and try again.'
-          : 'Sign-in failed. Check your email and password, then try again.')
+        setError(projectPaused
+          ? 'The Appwrite project is paused due to inactivity. Restore it in the Appwrite Console, wait for it to become active, then try signing in again.'
+          : sessionConflict
+            ? 'An active session already exists. Please refresh and try again.'
+            : 'Sign-in failed. Check your email and password, then try again.')
         setBusy(false)
         return
       }
@@ -1334,14 +1345,13 @@ function AdminPage() {
           setIsAdmin(false)
           return
         }
-        const [resultRes, categoriesRes, subjectsRes, statsRes, reportsRes, messagesRes, profilesRes, userRes] = await Promise.allSettled([
+        const [resultRes, categoriesRes, subjectsRes, statsRes, reportsRes, messagesRes, userRes] = await Promise.allSettled([
           getResources({ limit: 1000, includeUnpublished: true, sort: 'recent' }),
           getCategories(true),
           getSubjects(true),
           getAdminDashboardStats(),
           getReports(),
           getContactMessages(),
-          getAdminProfiles(),
           appwriteGetCurrentUser(),
         ])
         if (resultRes.status === 'fulfilled') setResources(resultRes.value.items)
@@ -1350,21 +1360,21 @@ function AdminPage() {
         if (statsRes.status === 'fulfilled') setDashboardStats(statsRes.value)
         if (reportsRes.status === 'fulfilled') setReports(reportsRes.value)
         if (messagesRes.status === 'fulfilled') setContactMessages(messagesRes.value)
-        if (profilesRes.status === 'fulfilled') setAdminProfiles(profilesRes.value)
         if (userRes.status === 'fulfilled') {
           setCurrentProfileId(userRes.value.$id)
-          const nameFromProfile = profilesRes.status === 'fulfilled'
-            ? profilesRes.value.find((profile) => profile.id === userRes.value.$id)?.full_name
-            : undefined
-          setSettingsName(nameFromProfile || userRes.value.name || '')
-        } else if (profilesRes.status === 'fulfilled') {
-          setSettingsName(profilesRes.value[0]?.full_name ?? '')
+          setSettingsName(userRes.value.name || '')
         }
         setIsAdmin(true)
-        const failures = [resultRes, categoriesRes, subjectsRes, statsRes, reportsRes, messagesRes, profilesRes, userRes]
-          .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
-        if (failures.length > 0) setError(readableError(failures[0].reason))
-        else setError('')
+        const failures = [
+          resultRes.status === 'rejected' ? `Resources: ${readableError(resultRes.reason)}` : '',
+          categoriesRes.status === 'rejected' ? `Categories: ${readableError(categoriesRes.reason)}` : '',
+          subjectsRes.status === 'rejected' ? `Subjects: ${readableError(subjectsRes.reason)}` : '',
+          statsRes.status === 'rejected' ? `Statistics: ${readableError(statsRes.reason)}` : '',
+          reportsRes.status === 'rejected' ? `Reports: ${readableError(reportsRes.reason)}` : '',
+          messagesRes.status === 'rejected' ? `Contact messages: ${readableError(messagesRes.reason)}` : '',
+          userRes.status === 'rejected' ? `Account details: ${readableError(userRes.reason)}` : '',
+        ].filter(Boolean)
+        setError(failures.join(' · '))
       } catch (cause) {
         setError(readableError(cause))
         setIsAdmin(true)
@@ -1460,6 +1470,10 @@ function AdminPage() {
       '/admin/resources': 'manage',
       '/admin/categories': 'categories',
       '/admin/subjects': 'subjects',
+      '/admin/reports': 'reports',
+      '/admin/messages': 'messages',
+      '/admin/administrators': 'administrators',
+      '/admin/settings': 'settings',
     }
     const sectionId = sectionIds[location.pathname]
     if (!sectionId) return
@@ -1595,6 +1609,11 @@ function AdminPage() {
 
   function cancelUpload() {
     if (uploadProgress?.status.startsWith('Saving')) return
+    if (isAppwriteModeEnabled()) {
+      setUploadProgress((current) => current
+        ? { ...current, status: 'Cancellation requested. Finishing the current file transfer…' }
+        : current)
+    }
     uploadControllerRef.current?.abort()
   }
 
@@ -1849,6 +1868,11 @@ function AdminPage() {
         return
       }
       await setAdminProfileName(settingsName)
+      if (!isAppwriteModeEnabled()) {
+        setAdminProfiles((current) => current.map((item) => item.id === currentProfileId
+          ? { ...item, full_name: settingsName.trim() }
+          : item))
+      }
       setMessage('Your administrator profile was updated.')
     } catch (cause) { setError(readableError(cause)) }
   }
@@ -1880,11 +1904,24 @@ function AdminPage() {
     const text = `${resource.title} ${resource.description ?? ''} ${resource.keywords.join(' ')} ${resource.categories?.name ?? ''} ${resource.subjects?.name ?? ''}`.toLowerCase()
     return text.includes(managementQuery.trim().toLowerCase())
   })
+  const activeAdminPath = location.pathname === '/admin' ? '/admin/dashboard' : location.pathname
+  const adminNavClass = (path: string) => `admin-nav${activeAdminPath === path ? ' active' : ''}`
+  const adminSectionTitle: Record<string, string> = {
+    '/admin/dashboard': 'Library overview',
+    '/admin/upload': 'Upload resource',
+    '/admin/resources': 'Manage resources',
+    '/admin/categories': 'Manage categories',
+    '/admin/subjects': 'Manage subjects',
+    '/admin/reports': 'Resource reports',
+    '/admin/messages': 'Contact messages',
+    '/admin/administrators': 'Administrator management',
+    '/admin/settings': 'Administrator settings',
+  }
   return <main className="admin-page">
-    <aside className="admin-sidebar tech-sidebar"><Link className="tech-brand" to="/"><span className="admin-brand-mark"><BookOpenCheck size={24} /></span><span className="admin-brand-copy"><strong>SOMA<span>SMART</span></strong><small>ADMINISTRATION</small></span></Link><span className="admin-nav-label">WORKSPACE</span><a className="admin-nav active" href="#overview"><LibraryBig size={17} /> Dashboard</a><a className="admin-nav" href="#upload"><Upload size={17} /> Upload resource</a><a className="admin-nav" href="#manage"><BookOpen size={17} /> Manage resources</a><a className="admin-nav" href="#manage-taxonomy"><Layers3 size={17} /> Categories & subjects</a><a className="admin-nav" href="#reports"><Flag size={17} /> Reports</a><a className="admin-nav" href="#messages"><CircleHelp size={17} /> Contact messages</a><a className="admin-nav" href="#administrators"><ShieldCheck size={17} /> Administrators</a><a className="admin-nav" href="#settings"><LockKeyhole size={17} /> Settings</a><button className="admin-nav admin-logout tech-logout" type="button" onClick={signOut}><X size={17} /> {demoActive ? 'Logout Demo' : 'Logout'}</button><span className="admin-sidebar-bottom"><ShieldCheck size={16} /> {demoActive ? 'Local demo session' : 'Authorized administrators only'}</span></aside>
+    <aside className="admin-sidebar tech-sidebar"><Link className="tech-brand" to="/"><span className="admin-brand-mark"><BookOpenCheck size={24} /></span><span className="admin-brand-copy"><strong>SOMA<span>SMART</span></strong><small>ADMINISTRATION</small></span></Link><span className="admin-nav-label">WORKSPACE</span><Link className={adminNavClass('/admin/dashboard')} to="/admin/dashboard"><LibraryBig size={17} /> Dashboard</Link><Link className={adminNavClass('/admin/upload')} to="/admin/upload"><Upload size={17} /> Upload resource</Link><Link className={adminNavClass('/admin/resources')} to="/admin/resources"><BookOpen size={17} /> Manage resources</Link><Link className={adminNavClass('/admin/categories')} to="/admin/categories"><Layers3 size={17} /> Categories</Link><Link className={adminNavClass('/admin/subjects')} to="/admin/subjects"><GraduationCap size={17} /> Subjects</Link><Link className={adminNavClass('/admin/reports')} to="/admin/reports"><Flag size={17} /> Reports</Link><Link className={adminNavClass('/admin/messages')} to="/admin/messages"><CircleHelp size={17} /> Contact messages</Link><Link className={adminNavClass('/admin/administrators')} to="/admin/administrators"><ShieldCheck size={17} /> Administrators</Link><Link className={adminNavClass('/admin/settings')} to="/admin/settings"><LockKeyhole size={17} /> Settings</Link><button className="admin-nav admin-logout tech-logout" type="button" onClick={signOut}><X size={17} /> {demoActive ? 'Logout Demo' : 'Logout'}</button><span className="admin-sidebar-bottom"><ShieldCheck size={16} /> {demoActive ? 'Local demo session' : 'Authorized administrators only'}</span></aside>
     <section className="admin-main">
       {demoActive && <div className="demo-mode-banner tech-demo-banner" role="status"><strong>DEMO MODE · LOCAL TESTING ONLY</strong><span>Mock data only · no Supabase · no real uploads/deletes/publishes · no emails</span></div>}
-      <header className="admin-topbar tech-topbar"><div><span className="eyebrow eyebrow-tech">SOMA SMART / ADMIN</span><h1>Library overview</h1></div><button className="button button-secondary tech-logout-btn" type="button" onClick={signOut}>{demoActive ? 'Logout Demo' : 'Sign out'}</button></header>
+      <header className="admin-topbar tech-topbar"><div><span className="eyebrow eyebrow-tech">SOMA SMART / ADMIN</span><h1>{adminSectionTitle[activeAdminPath] ?? 'Library overview'}</h1></div><button className="button button-secondary tech-logout-btn" type="button" onClick={signOut}>{demoActive ? 'Logout Demo' : 'Sign out'}</button></header>
       {error && <p className="inline-error" role="alert">{error}</p>}{message && <p className="success-message" role="status"><Check size={16} /> {message}</p>}
       <div className="admin-stats" id="overview"><div><span><LibraryBig size={17} /></span><small>Total resources</small><strong>{dashboardStats.total_resources.toLocaleString()}</strong></div><div><span><Check size={17} /></span><small>Published</small><strong>{dashboardStats.published_resources.toLocaleString()}</strong></div><div><span><FileText size={17} /></span><small>Drafts</small><strong>{dashboardStats.draft_resources.toLocaleString()}</strong></div><div><span><ArrowDownToLine size={17} /></span><small>Total downloads</small><strong>{dashboardStats.total_downloads.toLocaleString()}</strong></div><div><span><BookOpen size={17} /></span><small>Textbooks</small><strong>{dashboardStats.textbook_resources.toLocaleString()}</strong></div><div><span><FileText size={17} /></span><small>Past papers</small><strong>{dashboardStats.past_papers.toLocaleString()}</strong></div><div><span><BookText size={17} /></span><small>Study notes</small><strong>{dashboardStats.study_notes.toLocaleString()}</strong></div></div>
       <div className="admin-columns">
@@ -1919,19 +1956,19 @@ function AdminPage() {
         </section>
       </div>
       <section className="taxonomy-grid" id="manage-taxonomy">
-        <div className="taxonomy-card"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">ORGANIZE THE LIBRARY</span><h2>Manage categories</h2></div><Layers3 size={19} /></div>
+        <div className="taxonomy-card" id="categories"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">ORGANIZE THE LIBRARY</span><h2>Manage categories</h2></div><Layers3 size={19} /></div>
           <form className="taxonomy-form" onSubmit={saveCategory}><label>Category name<input value={categoryName} onChange={(event) => setCategoryName(event.target.value)} required maxLength={80} /></label><label>Description<input value={categoryDescription} onChange={(event) => setCategoryDescription(event.target.value)} maxLength={240} /></label><button className="button button-primary" disabled={managementBusy}>Add category <ArrowRight size={15} /></button></form>
           <div className="taxonomy-list">{categories.map((category) => <div className="taxonomy-item" key={category.id}><span><strong>{category.name}</strong><small>{category.resource_count} resources · {category.is_active ? 'Active' : 'Inactive'}</small></span><button className="table-action" type="button" onClick={() => void toggleCategory(category)}>{category.is_active ? 'Deactivate' : 'Activate'}</button><button className="table-action table-delete" type="button" onClick={() => void removeCategoryEntry(category)} aria-label={`Remove ${category.name}`}>Remove</button></div>)}</div>
         </div>
-        <div className="taxonomy-card"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">SUBJECT DIRECTORY</span><h2>Manage subjects</h2></div><GraduationCap size={20} /></div>
+        <div className="taxonomy-card" id="subjects"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">SUBJECT DIRECTORY</span><h2>Manage subjects</h2></div><GraduationCap size={20} /></div>
           <form className="taxonomy-form" onSubmit={saveSubject}><label>Subject name<input value={subjectName} onChange={(event) => setSubjectName(event.target.value)} required maxLength={80} /></label><label>Academic level<select value={subjectLevel} onChange={(event) => setSubjectLevel(event.target.value)}>{academicLevels.map((item) => <option key={item}>{item}</option>)}</select></label><button className="button button-primary" disabled={managementBusy}>Add subject <ArrowRight size={15} /></button></form>
           <div className="taxonomy-list">{subjects.map((subject) => <div className="taxonomy-item" key={subject.id}><span><strong>{subject.name}</strong><small>{subject.academic_level} · {subject.is_active ? 'Active' : 'Inactive'}</small></span><button className="table-action" type="button" onClick={() => void toggleSubject(subject)}>{subject.is_active ? 'Deactivate' : 'Activate'}</button></div>)}</div>
         </div>
       </section>
       <section className="admin-resources report-list-section" id="reports"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">STUDENT FEEDBACK</span><h2>Resource reports</h2></div><span className="admin-total">{reports.length}</span></div>{reports.length ? <div className="admin-resource-list">{reports.map((report) => <article className="report-row" key={report.id}><div className="report-copy"><strong>{report.resources?.title ?? 'Removed resource'}</strong><small>{report.reason} · {new Date(report.created_at).toLocaleDateString()}</small>{report.description && <p>{report.description}</p>}</div><select aria-label={`Status for report about ${report.resources?.title ?? 'resource'}`} value={report.status} onChange={(event) => handleReportStatusChange(report, event.target.value)}><option value="open">Open</option><option value="reviewing">Reviewing</option><option value="resolved">Resolved</option><option value="dismissed">Dismissed</option></select></article>)}</div> : <div className="admin-empty"><Flag size={22} /><p>No student reports yet.</p></div>}</section>
       <section className="admin-resources report-list-section" id="messages"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">STUDENT ENQUIRIES</span><h2>Contact messages</h2></div><span className="admin-total">{contactMessages.length}</span></div>{contactMessages.length ? <div className="admin-resource-list">{contactMessages.map((contact) => <article className="report-row" key={contact.id}><div className="report-copy"><strong>{contact.subject}</strong><small>{contact.full_name} · <a href={`mailto:${contact.email}`}>{contact.email}</a> · {new Date(contact.created_at).toLocaleDateString()}</small><p>{contact.message}</p></div><select aria-label={`Status for contact message ${contact.subject}`} value={contact.status} onChange={(event) => handleContactStatusChange(contact, event.target.value)}><option value="new">New</option><option value="reviewing">Reviewing</option><option value="resolved">Resolved</option></select></article>)}</div> : <div className="admin-empty"><CircleHelp size={22} /><p>No contact messages yet.</p></div>}</section>
-      <section className="admin-resources report-list-section" id="administrators"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">ACCESS CONTROL</span><h2>Administrator management</h2></div><span className="admin-total">{adminProfiles.filter((profile) => profile.role === 'admin').length}</span></div><p className="admin-help">Create user accounts through Supabase Authentication. Here, administrators can grant or remove administrator access for existing profiles. Role changes are protected by database authorization.</p><div className="admin-resource-list">{adminProfiles.map((profile) => <article className="admin-resource-row" key={profile.id}><span className="admin-file-icon"><ShieldCheck size={17} /></span><div className="admin-resource-copy"><strong>{profile.full_name || 'Unnamed account'}{profile.id === currentProfileId ? ' (you)' : ''}</strong><small>{profile.id} · joined {new Date(profile.created_at).toLocaleDateString()}</small></div><span className={`status-pill${profile.role === 'admin' ? ' status-live' : ''}`}>{profile.role}</span>{profile.id !== currentProfileId && <button className="table-action" type="button" onClick={() => void changeProfileRole(profile)}>{profile.role === 'admin' ? 'Revoke admin' : 'Make admin'}</button>}</article>)}</div></section>
-      <section className="admin-form-card admin-settings" id="settings"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">ACCOUNT PREFERENCES</span><h2>Administrator settings</h2></div><LockKeyhole size={19} /></div><form className="settings-form" onSubmit={saveSettings}><label>Display name<input value={settingsName} onChange={(event) => setSettingsName(event.target.value)} required minLength={2} maxLength={120} /></label><p>Your password is managed securely by Supabase Authentication and cannot be changed here.</p><button className="button button-primary">Save profile</button></form></section>
+      <section className="admin-resources report-list-section" id="administrators"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">ACCESS CONTROL</span><h2>Administrator management</h2></div>{!isAppwriteModeEnabled() && <span className="admin-total">{adminProfiles.filter((profile) => profile.role === 'admin').length}</span>}</div>{isAppwriteModeEnabled() ? <p className="admin-help">Appwrite team membership is the source of administrator access. Manage team members in the Appwrite Console; this dashboard does not display profile-role data as authoritative or modify privileged roles from the browser.</p> : <><p className="admin-help">Create user accounts through Supabase Authentication. Here, administrators can grant or remove administrator access for existing profiles. Role changes are protected by database authorization.</p><div className="admin-resource-list">{adminProfiles.map((profile) => <article className="admin-resource-row" key={profile.id}><span className="admin-file-icon"><ShieldCheck size={17} /></span><div className="admin-resource-copy"><strong>{profile.full_name || 'Unnamed account'}{profile.id === currentProfileId ? ' (you)' : ''}</strong><small>{profile.id} · joined {new Date(profile.created_at).toLocaleDateString()}</small></div><span className={`status-pill${profile.role === 'admin' ? ' status-live' : ''}`}>{profile.role}</span>{profile.id !== currentProfileId && <button className="table-action" type="button" onClick={() => void changeProfileRole(profile)}>{profile.role === 'admin' ? 'Revoke admin' : 'Make admin'}</button>}</article>)}</div></>}</section>
+      <section className="admin-form-card admin-settings" id="settings"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">ACCOUNT PREFERENCES</span><h2>Administrator settings</h2></div><LockKeyhole size={19} /></div><form className="settings-form" onSubmit={saveSettings}><label>Display name<input value={settingsName} onChange={(event) => setSettingsName(event.target.value)} required minLength={2} maxLength={120} /></label><p>{isAppwriteModeEnabled() ? 'Your password is managed securely by Appwrite Authentication and cannot be changed here.' : 'Your password is managed securely by Supabase Authentication and cannot be changed here.'}</p><button className="button button-primary">Save profile</button></form></section>
     </section>
   </main>
 }
@@ -1939,5 +1976,5 @@ function AdminPage() {
 export default function App() {
   const { pathname } = useLocation()
   const isAdminRoute = pathname.startsWith('/admin')
-  return <>{!isAdminRoute && <Header />}<Routes><Route path="/" element={<HomePage />} /><Route path="/library" element={<LibraryPage />} /><Route path="/resources/:id" element={<ResourcePage />} /><Route path="/about" element={<AboutPage />} /><Route path="/contact" element={<ContactPage />} /><Route path="/privacy" element={<PrivacyPage />} /><Route path="/terms" element={<TermsPage />} /><Route path="/admin/login" element={<AdminLoginPage />} /><Route path="/admin/forgot-password" element={<AdminForgotPasswordPage />} /><Route path="/admin/reset-password" element={<AdminResetPasswordPage />} /><Route path="/admin" element={<AdminPage />} /><Route path="*" element={<main className="center-state"><h1>Page not found.</h1><Link className="button button-primary" to="/">Return home <ArrowRight size={16} /></Link></main>} /></Routes>{!isAdminRoute && <Footer />}</>
+  return <>{!isAdminRoute && <Header />}<Routes><Route path="/" element={<HomePage />} /><Route path="/library" element={<LibraryPage />} /><Route path="/resources/:id" element={<ResourcePage />} /><Route path="/about" element={<AboutPage />} /><Route path="/contact" element={<ContactPage />} /><Route path="/privacy" element={<PrivacyPage />} /><Route path="/terms" element={<TermsPage />} /><Route path="/admin/login" element={<AdminLoginPage />} /><Route path="/admin/forgot-password" element={<AdminForgotPasswordPage />} /><Route path="/admin/reset-password" element={<AdminResetPasswordPage />} /><Route path="/admin" element={<AdminPage />} /><Route path="/admin/dashboard" element={<AdminPage />} /><Route path="/admin/upload" element={<AdminPage />} /><Route path="/admin/resources" element={<AdminPage />} /><Route path="/admin/categories" element={<AdminPage />} /><Route path="/admin/subjects" element={<AdminPage />} /><Route path="/admin/reports" element={<AdminPage />} /><Route path="/admin/messages" element={<AdminPage />} /><Route path="/admin/administrators" element={<AdminPage />} /><Route path="/admin/settings" element={<AdminPage />} /><Route path="*" element={<main className="center-state"><h1>Page not found.</h1><Link className="button button-primary" to="/">Return home <ArrowRight size={16} /></Link></main>} /></Routes>{!isAdminRoute && <Footer />}</>
 }
