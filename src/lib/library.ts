@@ -6,6 +6,7 @@ import { isAppwriteModeEnabled } from './appwriteConfig'
 import { appwriteAccount } from './appwrite'
 import {
   getAppwriteCategories,
+  getAppwriteSubjects,
   getAppwriteResources,
   getAppwriteResource,
   getAppwriteFileViewUrl,
@@ -25,7 +26,6 @@ export { appwriteVerifyAdminMembership, appwriteGetCurrentUser } from './appwrit
 import {
   pfCreateReport,
   pfGetPublicSubjects,
-  pfGetAdminSubjects,
   pfSubmitContactMessage,
   pfTrackDownload,
   pfGetReports,
@@ -120,9 +120,8 @@ export async function getSubjects(includeInactive = false): Promise<Subject[]> {
     return [...list].sort((a, b) => a.name.localeCompare(b.name))
   }
   if (isAppwriteModeEnabled()) {
-    const result = includeInactive
-      ? await pfGetAdminSubjects(true)
-      : await pfGetPublicSubjects()
+    if (includeInactive) return getAppwriteSubjects(true)
+    const result = await pfGetPublicSubjects()
     if (!result.ok) throw new Error(result.error || 'Subjects could not be loaded.')
     const subjects = result.data?.subjects
     if (!Array.isArray(subjects) || !subjects.every(isSubject)) {

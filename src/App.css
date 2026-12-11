@@ -414,7 +414,8 @@
 
 /* Global responsive safety */
 html, body, #root { max-width: 100%; }
-.home-page, .library-page, .detail-page, .info-page, .login-page, .admin-page, .admin-main, .section-wrap, .page-banner, .site-header, .site-footer { max-width: 100%; overflow-x: clip; }
+.home-page, .library-page, .detail-page, .info-page, .login-page, .admin-page, .admin-main, .page-banner, .site-header, .site-footer { max-width: 100%; overflow-x: clip; }
+.section-wrap { overflow-x: clip; }
 .admin-main, .admin-form-card, .admin-resources, .admin-settings, .taxonomy-card, .admin-topbar.tech-topbar, .detail-main, .detail-sidebar, .library-content { min-width: 0; }
 .admin-resource-row, .report-row, .taxonomy-item, .admin-resource-copy, .report-copy { min-width: 0; }
 .admin-resource-copy strong, .admin-resource-copy small, .report-copy strong, .report-copy small, .report-copy p, .taxonomy-item strong { overflow-wrap: anywhere; }

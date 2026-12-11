@@ -413,17 +413,33 @@ function LibraryPage() {
   useEffect(() => {
     if (!hasLibraryBackend()) return
     let active = true
-    Promise.all([
+    Promise.allSettled([
       getResources({ ...filters, page, limit: 12 }),
       getCategories(),
       getSubjects(),
-    ]).then(([result, nextCategories, nextSubjects]) => {
+    ]).then(([resourcesResult, categoriesResult, subjectsResult]) => {
       if (!active) return
-      setItems(result.items)
-      setTotal(result.count)
-      setCategories(nextCategories)
-      setSubjects(nextSubjects)
-    }).catch((cause: unknown) => { if (active) setError(readableError(cause)) })
+      const failures: string[] = []
+      if (resourcesResult.status === 'fulfilled') {
+        setItems(resourcesResult.value.items)
+        setTotal(resourcesResult.value.count)
+      } else {
+        setItems([])
+        setTotal(0)
+        failures.push(`Resources: ${readableError(resourcesResult.reason)}`)
+      }
+      if (categoriesResult.status === 'fulfilled') setCategories(categoriesResult.value)
+      else {
+        setCategories([])
+        failures.push(`Categories: ${readableError(categoriesResult.reason)}`)
+      }
+      if (subjectsResult.status === 'fulfilled') setSubjects(subjectsResult.value)
+      else {
+        setSubjects([])
+        failures.push(`Subjects: ${readableError(subjectsResult.reason)}`)
+      }
+      setError(failures.join(' · '))
+    })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [filters, page])

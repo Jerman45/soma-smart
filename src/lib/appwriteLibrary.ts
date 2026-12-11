@@ -13,7 +13,7 @@ import {
   mapProfile,
   type AppwriteDocument,
 } from './appwriteSchema'
-import { pfGetAdminSubjects, pfGetPublicSubjects, pfTrackDownload } from './appwriteFunctions'
+import { pfTrackDownload } from './appwriteFunctions'
 import type {
   Category,
   Resource,
@@ -215,22 +215,11 @@ export async function getAppwriteResources(filters: ResourceFilters = {}): Promi
   )
   if (documents.length === 0) return { items: [], count: total }
 
-  const subjectResult = filters.includeUnpublished
-    ? await pfGetAdminSubjects(true)
-    : await pfGetPublicSubjects()
-  if (!subjectResult.ok || !Array.isArray(subjectResult.data?.subjects)) {
-    throw new Error(subjectResult.error || 'Subjects could not be loaded.')
-  }
   const categoryNames = new Map<string, string>(categories.map((category) => [category.id, category.name]))
-  const subjectNames = new Map<string, string>(
-    subjectResult.data.subjects
-      .filter((subject: unknown): subject is { id: string; name: string } =>
-        typeof subject === 'object'
-        && subject !== null
-        && 'id' in subject && typeof subject.id === 'string'
-        && 'name' in subject && typeof subject.name === 'string')
-      .map((subject: { id: string; name: string }) => [subject.id, subject.name])
-  )
+  const subjects = filters.includeUnpublished
+    ? await getAppwriteSubjects(true)
+    : []
+  const subjectNames = new Map<string, string>(subjects.map((subject) => [subject.id, subject.name]))
   return {
     items: documents.map((doc) => {
       const categoryId = typeof doc[f.resources.categoryId] === 'string' ? doc[f.resources.categoryId] as string : ''
@@ -256,21 +245,9 @@ export async function getAppwriteResource(id: string): Promise<Resource | null> 
   }
   const resource = mapResource(raw)
   if (resource.status !== 'published') return null
-  const [categories, subjectResult] = await Promise.all([
-    getAppwriteCategories(),
-    pfGetPublicSubjects(),
-  ])
-  if (!subjectResult.ok || !Array.isArray(subjectResult.data?.subjects)) {
-    throw new Error(subjectResult.error || 'Subjects could not be loaded.')
-  }
+  const categories = await getAppwriteCategories()
   const categoryName = categories.find((category) => category.id === resource.category_id)?.name ?? null
-  const subjectName = subjectResult.data.subjects.find((subject: unknown) =>
-    typeof subject === 'object'
-    && subject !== null
-    && 'id' in subject && subject.id === resource.subject_id
-    && 'name' in subject
-    && typeof subject.name === 'string')?.name ?? null
-  return mapResource(raw, categoryName, subjectName)
+  return mapResource(raw, categoryName)
 }
 
 // ── Storage / Files ─────────────────────────────────────────
@@ -492,7 +469,6 @@ export async function appwriteAddResource(input: {
     [f.resources.fileFormat]: input.fileFormat,
     [f.resources.fileSize]: input.fileSize,
     [f.resources.status]: status,
-    [f.resources.downloadCount]: 0,
     [f.resources.uploadedBy]: userId,
     [f.resources.isFeatured]: false,
     [f.resources.publishedAt]: input.published ? new Date().toISOString() : null,
