@@ -1,70 +1,80 @@
 #!/usr/bin/env node
 /**
- * READ-ONLY verification for categories.is_active and Subjects.is_active in AppWrite.
- * Does NOT modify any documents.
- *
- * Required env vars (local/admin key only, NEVER commit or expose):
- *   APPWRITE_ENDPOINT=https://nyc.cloud.appwrite.io/v1
- *   APPWRITE_PROJECT_ID=6b004f710039ef1509e2
- *   APPWRITE_API_KEY=<your-admin-api-key>
- *   APPWRITE_DATABASE_ID=6b0050e4001eda9deb99
- *
- * Usage:
- *   node scripts/verify-is-active.mjs
+ * Read-only verification of legacy Appwrite category/subject is_active values.
+ * Requires local APPWRITE_ENDPOINT, APPWRITE_PROJECT_ID, APPWRITE_API_KEY,
+ * and APPWRITE_DATABASE_ID environment variables. Never prints credential values.
  */
-import { Client, Databases, Query } from 'node-appwrite';
+const endpoint = process.env.APPWRITE_ENDPOINT?.replace(/\/+$/, '')
+const projectId = process.env.APPWRITE_PROJECT_ID
+const apiKey = process.env.APPWRITE_API_KEY
+const databaseId = process.env.APPWRITE_DATABASE_ID
 
-const endpoint = process.env.APPWRITE_ENDPOINT;
-const projectId = process.env.APPWRITE_PROJECT_ID;
-const apiKey = process.env.APPWRITE_API_KEY;
-const databaseId = process.env.APPWRITE_DATABASE_ID || '6b0050e4001eda9deb99';
-
-const TARGETS = [
+const targets = [
   { name: 'categories', id: '6b01de16000dbd7db702' },
-  { name: 'Subjects', id: '6b02aa10003bf6e84ca2' },
-];
+  { name: 'subjects', id: '6b02aa10003bf6e84ca2' },
+]
 
-if (!endpoint || !projectId || !apiKey) {
-  console.error('Missing APPWRITE_ENDPOINT, APPWRITE_PROJECT_ID, or APPWRITE_API_KEY');
-  process.exit(1);
+if (!endpoint || !projectId || !apiKey || !databaseId) {
+  console.error('Missing APPWRITE_ENDPOINT, APPWRITE_PROJECT_ID, APPWRITE_API_KEY, or APPWRITE_DATABASE_ID')
+  process.exit(1)
 }
 
-const client = new Client().setEndpoint(endpoint).setProject(projectId).setKey(apiKey);
-const databases = new Databases(client);
+async function listPage(collectionId, limit, offset) {
+  const url = new URL(`${endpoint}/databases/${encodeURIComponent(databaseId)}/collections/${encodeURIComponent(collectionId)}/documents`)
+  const queries = [
+    { method: 'limit', values: [limit] },
+    { method: 'offset', values: [offset] },
+  ]
+  queries.forEach((query, index) => {
+    url.searchParams.set(`queries[${index}]`, JSON.stringify(query))
+  })
+
+  const response = await fetch(url, {
+    headers: {
+      'X-Appwrite-Project': projectId,
+      'X-Appwrite-Key': apiKey,
+    },
+  })
+  const body = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new Error(`Appwrite request failed with status ${response.status}${body?.type ? ` (${body.type})` : ''}`)
+  }
+  if (!Array.isArray(body?.documents) || typeof body.total !== 'number') {
+    throw new Error('Invalid documents response.')
+  }
+  return body
+}
 
 async function listAll(collectionId) {
-  const docs = [];
-  let offset = 0;
-  const limit = 100;
+  const documents = []
+  const limit = 100
+  let offset = 0
+
   while (true) {
-    const res = await databases.listDocuments(databaseId, collectionId, [
-      Query.limit(limit),
-      Query.offset(offset),
-    ]);
-    docs.push(...res.documents);
-    if (docs.length >= res.total || res.documents.length === 0) break;
-    offset += limit;
+    const page = await listPage(collectionId, limit, offset)
+    documents.push(...page.documents)
+    if (documents.length >= page.total || page.documents.length === 0) return documents
+    offset += page.documents.length
   }
-  return docs;
 }
 
-let hasIssues = false;
+let hasIssues = false
 
-for (const target of TARGETS) {
-  const docs = await listAll(target.id);
-  const missing = docs.filter((d) => typeof d.is_active !== 'boolean');
-  console.log(`\n[${target.name}] total=${docs.length} missing/invalid is_active=${missing.length}`);
+for (const target of targets) {
+  const documents = await listAll(target.id)
+  const invalid = documents.filter((document) => typeof document.is_active !== 'boolean')
+  console.log(`\n[${target.name}] total=${documents.length} missing/invalid is_active=${invalid.length}`)
 
-  for (const doc of missing) {
-    console.log(` - ${doc.$id}: is_active=${String(doc.is_active)}`);
+  for (const document of invalid) {
+    console.log(` - ${document.$id}: is_active=${String(document.is_active)}`)
   }
 
-  if (missing.length > 0) hasIssues = true;
+  if (invalid.length > 0) hasIssues = true
 }
 
 if (hasIssues) {
-  console.log('\nVerification found missing/invalid is_active values. No changes were made.');
-  process.exit(2);
+  console.log('\nVerification found missing/invalid is_active values. No changes were made.')
+  process.exit(2)
 }
 
-console.log('\nVerification complete. All checked documents have boolean is_active. No changes were made.');
+console.log('\nVerification complete. All checked documents have boolean is_active. No changes were made.')

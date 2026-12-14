@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -51,7 +51,6 @@ import {
   getReports,
   getSignedCoverUrl,
   getSubjects,
-  getSignedFileUrl,
   removeCategory,
   setSubjectActive,
   setReportStatus,
@@ -63,6 +62,7 @@ import {
   setResourcePublished,
   updateResource,
   type UploadProgress,
+  type AdminDashboardStats,
   type Category,
   type Resource,
   type ResourceReport,
@@ -70,18 +70,14 @@ import {
   type AdminProfile,
   type Subject,
 } from './lib/library'
-import { supabase, supabaseConfigured } from './lib/supabase'
-import { appwriteConfigured, appwriteAccount } from './lib/appwrite'
-import { isAppwriteModeEnabled } from './lib/appwriteConfig'
-import { appwriteVerifyAdminMembership, appwriteGetCurrentUser } from './lib/library'
+import { contactEmail, supabase, supabaseConfigured } from './lib/supabase'
+import { verifySupabaseAdminAccess } from './lib/supabaseAdmin'
 import { disableDemoMode, enableDemoMode, isDemoModeAllowed, isDemoModeEnabled } from './lib/demo'
 import { DEMO_ADMIN_ID, DEMO_ADMIN_NAME, computeDemoStats } from './lib/demoData'
 import { getDemoState, resetDemoState, setDemoState } from './lib/demoStore'
 import './App.css'
 
 const currentYear = new Date().getFullYear()
-const contactEmail = import.meta.env.VITE_CONTACT_EMAIL?.trim()
-const PdfPreview = lazy(() => import('./components/PdfPreview'))
 
 const resourceTypes = [
   { title: 'TIE books', description: 'Official TIE textbooks aligned to the curriculum.', icon: BookOpen, category: 'TIE Books' },
@@ -118,6 +114,29 @@ const maxUploadBytes = 50 * 1024 * 1024
 
 function readableError(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
+}
+
+function authErrorGuidance(error: unknown, fallback: string, rateLimitMessage: string) {
+  const authError = error as { message?: unknown; code?: unknown; status?: unknown } | null
+  const message = typeof authError?.message === 'string' ? authError.message.toLowerCase() : ''
+  const code = typeof authError?.code === 'string' ? authError.code.toLowerCase() : ''
+  if (authError?.status === 429 || code === 'over_request_rate_limit' || code === 'over_email_send_rate_limit' || /too many|rate.?limit/.test(message)) {
+    return rateLimitMessage
+  }
+  if (/fetch failed|failed to fetch|network|load failed/.test(message)) {
+    return 'Could not reach the authentication service. Check your internet connection and try again.'
+  }
+  return fallback
+}
+
+function adminVerifyErrorGuidance(error: unknown, fallback: string) {
+  const rpcError = error as { message?: unknown; code?: unknown } | null
+  const message = typeof rpcError?.message === 'string' ? rpcError.message.toLowerCase() : ''
+  const code = typeof rpcError?.code === 'string' ? rpcError.code.toLowerCase() : ''
+  if (code === 'pgrst202' || code === '42883' || /is_admin|could not find the function|does not exist|schema cache/.test(message)) {
+    return 'Administrator verification is unavailable on this server: the is_admin database function was not found. Please ask the site owner to apply the Supabase migrations to the staging project, then sign in again.'
+  }
+  return authErrorGuidance(error, fallback, 'Too many attempts. Please wait a few minutes before trying again — repeated attempts can extend the limit.')
 }
 
 function formatFileSize(bytes: number) {
@@ -186,7 +205,7 @@ function Footer() {
 }
 
 function ConfigNotice() {
-  if (supabaseConfigured || isAppwriteModeEnabled()) return null
+  if (supabaseConfigured) return null
   return (
     <div className="config-notice" role="status">
       <CircleHelp size={18} />
@@ -196,7 +215,7 @@ function ConfigNotice() {
 }
 
 function hasLibraryBackend() {
-  return supabaseConfigured || isDemoModeEnabled() || isAppwriteModeEnabled()
+  return supabaseConfigured || isDemoModeEnabled()
 }
 
 function ResourceCover({ resource, large = false }: { resource: Resource; large?: boolean }) {
@@ -500,7 +519,6 @@ function LibraryPage() {
 function ResourcePage() {
   const { id = '' } = useParams()
   const [resource, setResource] = useState<Resource | null>(null)
-  const [signedUrl, setSignedUrl] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(hasLibraryBackend())
   const [downloading, setDownloading] = useState(false)
@@ -517,8 +535,7 @@ function ResourcePage() {
     if (!hasLibraryBackend()) return
     getResource(id).then(async (item) => {
       if (!item) return
-      const url = await getSignedFileUrl(item.file_path)
-      if (active) { setResource(item); setSignedUrl(url) }
+      if (active) setResource(item)
       if (active) {
         const [byCategory, bySubject] = await Promise.all([
           getResources({ category: item.category_id, limit: 4, sort: 'popular' }),
@@ -562,7 +579,6 @@ function ResourcePage() {
   if (loading) return <main className="center-state"><LoaderCircle className="spinner" size={30} /><p>Opening resource…</p></main>
   if (!resource) return <main className="center-state"><span className="empty-icon"><BookOpen size={22} /></span><h1>{error ? 'This resource is unavailable.' : 'Resource not found.'}</h1><p>{error || 'It may have been removed or is not published yet.'}</p><Link className="button button-primary" to="/library">Back to the library <ArrowRight size={16} /></Link></main>
 
-  const isPdf = resource.file_format.toLowerCase() === 'pdf'
   return <main className="detail-page section-wrap">
     <Link className="back-link" to="/library">← Back to the library</Link>
     <div className="detail-layout">
@@ -573,11 +589,11 @@ function ResourcePage() {
         <div className="detail-facts"><span>{resource.academic_level}</span>{resource.class_level && <span>{resource.class_level}</span>}{resource.academic_year && <span>{resource.academic_year}</span>}</div>
         {resource.cover_image_path && <ResourceCover resource={resource} large />}
         <div className="document-frame">
-          {isPdf ? <Suspense fallback={<div className="pdf-state"><LoaderCircle className="spinner" size={22} /> Loading PDF viewer…</div>}><PdfPreview file={signedUrl} title={resource.title} /></Suspense> : <div className="download-preview"><span className="empty-icon"><FileText size={25} /></span><strong>Preview not available for {resource.file_format.toUpperCase()} files</strong><p>Download this file to open it in a compatible app on your device.</p><button className="button button-primary" type="button" onClick={download} disabled={downloading}>{downloading ? 'Preparing download…' : 'Download file'} <ArrowDownToLine size={17} /></button></div>}
+          <div className="download-preview"><span className="empty-icon"><FileText size={25} /></span><strong>{resource.file_format.toUpperCase()} download</strong><p>Download this file to open it in a compatible app on your device.</p><button className="button button-primary" type="button" onClick={download} disabled={downloading}>{downloading ? 'Preparing download…' : 'Download file'} <ArrowDownToLine size={17} /></button></div>
         </div>
         {error && <p className="inline-error" role="alert">{error}</p>}{downloadNotice && <p className="report-message" role="status">{downloadNotice}</p>}
       </div>
-      <aside className="detail-sidebar"><span className="eyebrow eyebrow-dark">RESOURCE DETAILS</span><h2>Ready to learn?</h2><p>Preview the document, then save it for your studies.</p><button className="button button-primary detail-download" type="button" onClick={download} disabled={downloading}>{downloading ? 'Preparing…' : 'Download for free'} <ArrowDownToLine size={17} /></button><div className="detail-stat"><span>Subject</span><strong>{resource.subjects?.name ?? 'Not specified'}</strong></div><div className="detail-stat"><span>Academic level</span><strong>{resource.academic_level}</strong></div>{resource.class_level && <div className="detail-stat"><span>Class</span><strong>{resource.class_level}</strong></div>}<div className="detail-stat"><span>Format · size</span><strong>{resource.file_format.toUpperCase()} · {formatFileSize(resource.file_size)}</strong></div><div className="detail-stat"><span>Downloads</span><strong>{resource.download_count.toLocaleString()}</strong></div><div className="detail-stat"><span>Date uploaded</span><strong>{new Date(resource.created_at).toLocaleDateString()}</strong></div>{resource.author && <div className="detail-stat"><span>Author</span><strong>{resource.author}</strong></div>}{resource.publisher && <div className="detail-stat"><span>Publisher</span><strong>{resource.publisher}</strong></div>}<p className="free-note"><ShieldCheck size={16} /> Free to access. Always.</p><button className="report-button" type="button" onClick={() => setReportOpen((open) => !open)}><Flag size={14} /> Report a problem</button>{reportMessage && <p className="report-message" role="status">{reportMessage}</p>}{reportOpen && <form className="report-form" onSubmit={submitReport}><label>What’s wrong?<select value={reportReason} onChange={(event) => setReportReason(event.target.value)}><option>Broken or unavailable file</option><option>Incorrect resource information</option><option>Copyright or licensing concern</option><option>Other</option></select></label><label>Details<textarea value={reportDescription} onChange={(event) => setReportDescription(event.target.value)} rows={3} maxLength={2000} placeholder="Tell us a little more (optional)" /></label><button className="button button-primary" disabled={reportBusy}>{reportBusy ? 'Sending…' : 'Send report'}</button></form>}</aside>
+      <aside className="detail-sidebar"><span className="eyebrow eyebrow-dark">RESOURCE DETAILS</span><h2>Ready to learn?</h2><p>Save this document for your studies.</p><button className="button button-primary detail-download" type="button" onClick={download} disabled={downloading}>{downloading ? 'Preparing…' : 'Download for free'} <ArrowDownToLine size={17} /></button><div className="detail-stat"><span>Subject</span><strong>{resource.subjects?.name ?? 'Not specified'}</strong></div><div className="detail-stat"><span>Academic level</span><strong>{resource.academic_level}</strong></div>{resource.class_level && <div className="detail-stat"><span>Class</span><strong>{resource.class_level}</strong></div>}<div className="detail-stat"><span>Format · size</span><strong>{resource.file_format.toUpperCase()} · {formatFileSize(resource.file_size)}</strong></div><div className="detail-stat"><span>Downloads</span><strong>{resource.download_count.toLocaleString()}</strong></div><div className="detail-stat"><span>Date uploaded</span><strong>{new Date(resource.created_at).toLocaleDateString()}</strong></div>{resource.author && <div className="detail-stat"><span>Author</span><strong>{resource.author}</strong></div>}{resource.publisher && <div className="detail-stat"><span>Publisher</span><strong>{resource.publisher}</strong></div>}<p className="free-note"><ShieldCheck size={16} /> Free to access. Always.</p><button className="report-button" type="button" onClick={() => setReportOpen((open) => !open)}><Flag size={14} /> Report a problem</button>{reportMessage && <p className="report-message" role="status">{reportMessage}</p>}{reportOpen && <form className="report-form" onSubmit={submitReport}><label>What’s wrong?<select value={reportReason} onChange={(event) => setReportReason(event.target.value)}><option>Broken or unavailable file</option><option>Incorrect resource information</option><option>Copyright or licensing concern</option><option>Other</option></select></label><label>Details<textarea value={reportDescription} onChange={(event) => setReportDescription(event.target.value)} rows={3} maxLength={2000} placeholder="Tell us a little more (optional)" /></label><button className="button button-primary" disabled={reportBusy}>{reportBusy ? 'Sending…' : 'Send report'}</button></form>}</aside>
     </div>
     {relatedResources.length > 0 && <section className="related-resources"><div className="section-heading"><div><span className="eyebrow eyebrow-dark">KEEP EXPLORING</span><h2>Related resources</h2><p>More materials selected for your studies.</p></div><Link className="text-link" to={`/library?category=${encodeURIComponent(resource.category_id)}`}>Browse this category <ArrowRight size={16} /></Link></div><div className="resource-grid">{relatedResources.map((item) => <ResourceCard key={item.id} resource={item} />)}</div></section>}
   </main>
@@ -600,7 +616,7 @@ function ContactPage() {
     event.preventDefault()
     setFormError('')
     setFormMessage('')
-    if (!supabaseConfigured) {
+    if (!supabaseConfigured && !isDemoModeEnabled()) {
       setFormError('Contact form storage is not configured yet. Please try again later.')
       return
     }
@@ -645,41 +661,29 @@ function AdminLoginPage() {
         if (active) { navigate('/admin', { replace: true }) }
         return
       }
-      if (isAppwriteModeEnabled() && appwriteAccount) {
+      if (supabase) {
         try {
-          await appwriteAccount.getSession('current')
-          const isAdmin = await appwriteVerifyAdminMembership()
+          const { data: { session }, error: sessionError } = await supabase.auth.getSession()
+          if (sessionError) throw sessionError
+          if (!active || !session) return
+          const access = await verifySupabaseAdminAccess(session.user.id)
           if (!active) return
-          if (isAdmin) {
+          if (access.isAdmin) {
             navigate('/admin', { replace: true })
             return
           }
-          await appwriteAccount.deleteSession('current').catch(() => undefined)
-          setError('The signed-in account is not authorized for administrator access. Please sign in with an authorized administrator account.')
-        } catch {
-          // No active session - show login form.
-        } finally {
-          // session check complete
-        }
-        return
-      }
-      if (supabase) {
-        try {
-          const { data: { session } } = await supabase.auth.getSession()
-          if (!active) return
-          if (session?.user) {
-            const { data: profile } = await supabase.from('profiles').select('role').eq('id', session.user.id).maybeSingle()
-            if (!active) return
-            if (profile?.role === 'admin') {
-              navigate('/admin', { replace: true })
-              return
+          if (access.userId) {
+            const { error: signOutError } = await supabase.auth.signOut()
+            if (signOutError) console.error('SOMA SMART unauthorized session sign-out failed', signOutError)
+            if (active) {
+              setError('This account is signed in but is not authorized for administrator access. Please sign out and use an authorized administrator account.')
             }
-            setError('This account is signed in but is not authorized for administrator access. Please sign out and use an authorized administrator account.')
           }
-        } catch {
-          // No active session - show login form.
-        } finally {
-          // session check complete
+        } catch (cause) {
+          console.error('SOMA SMART administrator access verification failed', cause)
+          const { error: signOutError } = await supabase.auth.signOut()
+          if (signOutError) console.error('SOMA SMART unverifiable session sign-out failed', signOutError)
+          if (active) setError(adminVerifyErrorGuidance(cause, 'Administrator access could not be verified. Please try again.'))
         }
         return
       }
@@ -691,95 +695,23 @@ function AdminLoginPage() {
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
-    if (isAppwriteModeEnabled() && appwriteAccount) {
-      setBusy(true)
-      if (import.meta.env.DEV) {
-        console.info('[SOMA SMART auth diag] login path', {
-          mode: 'appwrite',
-          isAppwriteModeEnabled: isAppwriteModeEnabled(),
-          appwriteConfigured,
-          hasAppwriteAccount: Boolean(appwriteAccount),
-        })
-      }
-      try {
-        let hasActiveSession = false
-        try {
-          await appwriteAccount.getSession('current')
-          hasActiveSession = true
-        } catch {
-          hasActiveSession = false
-        }
-
-        if (hasActiveSession) {
-          const isAdmin = await appwriteVerifyAdminMembership()
-          if (isAdmin) {
-            setBusy(false)
-            navigate('/admin')
-            return
-          }
-          await appwriteAccount.deleteSession('current').catch(() => undefined)
-          setError('The signed-in account is not authorized for administrator access. Please sign in with an authorized administrator account.')
-          setBusy(false)
-          return
-        }
-
-        await appwriteAccount.createEmailPasswordSession({ email, password })
-        const isAdmin = await appwriteVerifyAdminMembership()
-        if (!isAdmin) {
-          await appwriteAccount.deleteSession('current').catch(() => undefined)
-          setError('Access denied. Only authorized administrators can sign in.')
-          setBusy(false)
-          return
-        }
-        setBusy(false)
-        navigate('/admin')
-        return
-      } catch (cause) {
-        console.error('SOMA SMART administrator sign-in failed', cause)
-        const appwriteError = cause as { code?: number; type?: string; message?: string }
-        const message = String(appwriteError?.message ?? '').toLowerCase()
-        const sessionConflict = appwriteError?.code === 401 && message.includes('session is active')
-        const projectPaused = message.includes('project is paused') || message.includes('project is inactive')
-        if (sessionConflict) {
-          try {
-            const isAdmin = await appwriteVerifyAdminMembership()
-            if (isAdmin) {
-              setBusy(false)
-              navigate('/admin')
-              return
-            }
-            await appwriteAccount.deleteSession('current').catch(() => undefined)
-            setError('The signed-in account is not authorized for administrator access. Please sign in with an authorized administrator account.')
-            setBusy(false)
-            return
-          } catch (membershipCause) {
-            console.error('SOMA SMART active-session membership verification failed', membershipCause)
-          }
-        }
-        setError(projectPaused
-          ? 'The Appwrite project is paused due to inactivity. Restore it in the Appwrite Console, wait for it to become active, then try signing in again.'
-          : sessionConflict
-            ? 'An active session already exists. Please refresh and try again.'
-            : 'Sign-in failed. Check your email and password, then try again.')
-        setBusy(false)
-        return
-      }
-    }
-    if (!supabase && !isAppwriteModeEnabled()) { setError('Administrator login is not configured. Add the Supabase or Appwrite settings first.'); return }
+    if (!supabase) { setError('Administrator login is not configured. Add the Supabase settings first.'); return }
     setBusy(true)
     if (import.meta.env.DEV) {
       console.info('[SOMA SMART auth diag] login path', {
-        mode: 'supabase-fallback',
-        isAppwriteModeEnabled: isAppwriteModeEnabled(),
-        appwriteConfigured,
-        hasAppwriteAccount: Boolean(appwriteAccount),
+        mode: 'supabase',
         supabaseConfigured,
       })
     }
     const { data: authData, error: authError } = await supabase!.auth.signInWithPassword({ email, password })
     if (authError) {
       console.error('SOMA SMART administrator sign-in failed', authError)
-      setError('Sign-in failed. Check your email and password, then try again.')
+      const authCode = (authError as { code?: unknown }).code
+      if (authCode === 'email_not_confirmed' || /email not confirmed/i.test(authError.message)) {
+        setError('This administrator account’s email has not been confirmed yet. Please ask the site owner to confirm the account in Supabase Authentication, then sign in again.')
+      } else {
+        setError(authErrorGuidance(authError, 'Sign-in failed. Check your email and password, then try again.', 'Too many sign-in attempts. Please wait a few minutes before trying again — repeated attempts can extend the limit.'))
+      }
       setBusy(false)
       return
     }
@@ -790,17 +722,20 @@ function AdminLoginPage() {
       setBusy(false)
       return
     }
-    const { data: profile, error: profileError } = await supabase!.from('profiles').select('role').eq('id', user.id).maybeSingle()
-    if (profileError) {
-      console.error('SOMA SMART administrator role lookup failed', profileError)
-      await supabase!.auth.signOut()
-      setError('Administrator access could not be verified. Please try again.')
-      setBusy(false)
-      return
-    }
-    if (profile?.role !== 'admin') {
-      await supabase!.auth.signOut()
-      setError('Access denied. Only authorized administrators can sign in.')
+    try {
+      const access = await verifySupabaseAdminAccess(user.id)
+      if (!access.isAdmin) {
+        const { error: signOutError } = await supabase!.auth.signOut()
+        if (signOutError) console.error('SOMA SMART unauthorized session sign-out failed', signOutError)
+        setError('Access denied. Only authorized administrators can sign in.')
+        setBusy(false)
+        return
+      }
+    } catch (cause) {
+      console.error('SOMA SMART administrator authorization failed', cause)
+      const { error: signOutError } = await supabase!.auth.signOut()
+      if (signOutError) console.error('SOMA SMART unverifiable session sign-out failed', signOutError)
+      setError(adminVerifyErrorGuidance(cause, 'Administrator access could not be verified. Please try again.'))
       setBusy(false)
       return
     }
@@ -903,30 +838,14 @@ function AdminForgotPasswordPage() {
     event.preventDefault()
     setError('')
     setMessage('')
-    if (isAppwriteModeEnabled() && appwriteAccount) {
-      setBusy(true)
-      const redirectTo = `${window.location.origin}/admin/reset-password`
-      try {
-        await appwriteAccount.createRecovery({ email: email.trim(), url: redirectTo })
-        setBusy(false)
-        setMessage('If an administrator account exists for this email, a password reset link has been sent. Check your inbox and spam folder.')
-        return
-      } catch (cause) {
-        console.error('SOMA SMART password reset request failed', cause)
-        setBusy(false)
-        setError(cause instanceof Error ? cause.message : 'Password reset email could not be sent. Please try again.')
-        return
-      }
-    }
-    if (!supabase && !isAppwriteModeEnabled()) { setError('Administrator login is not configured. Add the Supabase or Appwrite settings first.'); return }
-    if (!supabase) return
+    if (!supabase) { setError('Administrator login is not configured. Add the Supabase settings first.'); return }
     setBusy(true)
     const redirectTo = `${window.location.origin}/admin/reset-password`
     const { error: resetError } = await supabase!.auth.resetPasswordForEmail(email.trim(), { redirectTo })
     setBusy(false)
     if (resetError) {
       console.error('SOMA SMART password reset request failed', resetError)
-      setError(resetError.message || 'Password reset email could not be sent. Please try again.')
+      setError(authErrorGuidance(resetError, 'Password reset email could not be sent. Please try again later.', 'Too many password reset emails have been requested. Please wait a while before requesting another link.'))
       return
     }
     setMessage('If an administrator account exists for this email, a password reset link has been sent. Check your inbox and spam folder.')
@@ -942,74 +861,27 @@ function AdminResetPasswordPage() {
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [ready, setReady] = useState(false)
-  const [checking, setChecking] = useState(true)
+  const [checking, setChecking] = useState(Boolean(supabase))
   const [isAdminUser, setIsAdminUser] = useState(false)
   const [isRecoverySession, setIsRecoverySession] = useState(false)
   const location = useLocation()
+  const resolvedRef = useRef(false)
+  const recoveryCheckIdRef = useRef(0)
+  const recoveryAttemptsRef = useRef(0)
 
-  // ── Appwrite recovery state ───────────────────────────────
-  const [awRecoveryUserId, setAwRecoveryUserId] = useState<string | null>(null)
-  const [awRecoverySecret, setAwRecoverySecret] = useState<string | null>(null)
-  const [awReady, setAwReady] = useState(false)
-  const [awChecking, setAwChecking] = useState(true)
-
-  // ── Appwrite recovery effect ──────────────────────────────
+  // ── Supabase recovery effect ──────────────────────────────
   useEffect(() => {
-    if (!isAppwriteModeEnabled() || !appwriteAccount) return
-    let active = true
-
-    const search = new URLSearchParams(window.location.search)
-    const userId = search.get('userId')
-    const secret = search.get('secret')
-
-    if (!userId || !secret) {
-      setAwChecking(false)
-      setAwReady(false)
-      return
-    }
-
-    setAwRecoveryUserId(userId)
-    setAwRecoverySecret(secret)
-
-    async function verifyAdmin() {
-      try {
-        const isAdmin = await appwriteVerifyAdminMembership()
-        if (!active) return
-        if (!isAdmin) {
-          setError('This account is not authorized to reset a password here. Only authorized administrator accounts can use password recovery.')
-          setAwChecking(false)
-          setAwReady(false)
-          return
-        }
-        setAwReady(true)
-        setAwChecking(false)
-      } catch (cause) {
-        if (!active) return
-        console.error('SOMA SMART Appwrite recovery admin check failed', cause)
-        setError('Your administrator account could not be verified. Please request a new reset link.')
-        setAwChecking(false)
-        setAwReady(false)
-      }
-    }
-
-    void verifyAdmin()
-
-    return () => { active = false }
-  }, [])
-
-  // ── Supabase recovery effect (existing) ───────────────────
-  useEffect(() => {
-    if (isAppwriteModeEnabled()) { setChecking(false); return }
-    if (!supabase) { setChecking(false); return }
-    let active = true
-    let resolved = false
+    if (!supabase) return
+    const recoveryCheckId = ++recoveryCheckIdRef.current
+    const isCurrentRecoveryCheck = () => recoveryCheckIdRef.current === recoveryCheckId
+    recoveryAttemptsRef.current = 0
 
     const readUrlError = () => {
       const search = new URLSearchParams(window.location.search)
       const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
       const raw = search.get('error_description') || search.get('error') || hash.get('error_description') || hash.get('error')
       if (!raw) return ''
-      const decoded = decodeURIComponent(raw.replace(/\+/g, ' ')).trim()
+      const decoded = raw.trim()
       const code = (search.get('error_code') || hash.get('error_code') || '').toLowerCase()
       if (code === 'otp_expired' || /expired|invalid/i.test(decoded)) {
         return 'This password reset link is invalid or has expired. Please request a new reset link.'
@@ -1031,7 +903,7 @@ function AdminResetPasswordPage() {
     }
 
     const setFailure = (text: string, options?: { keepChecking?: boolean }) => {
-      if (!active || resolved) return
+      if (!isCurrentRecoveryCheck() || resolvedRef.current) return
       setError(text)
       setReady(false)
       setIsAdminUser(false)
@@ -1052,39 +924,36 @@ function AdminResetPasswordPage() {
     }
 
     async function verifyAdminSession(sessionUserId: string) {
-      if (!active || resolved) return
-      const { data: profile, error: profileError } = await supabase!.from('profiles').select('role').eq('id', sessionUserId).maybeSingle()
-      if (!active || resolved) return
-      if (profileError) {
-        console.error('SOMA SMART password recovery role check failed', profileError)
-        await supabase!.auth.signOut().catch(() => undefined)
+      if (!isCurrentRecoveryCheck() || resolvedRef.current) return
+      try {
+        const access = await verifySupabaseAdminAccess(sessionUserId)
+        if (!isCurrentRecoveryCheck() || resolvedRef.current) return
+        if (!access.isAdmin) {
+          const { error: signOutError } = await supabase!.auth.signOut()
+          if (signOutError) console.error('SOMA SMART unauthorized recovery session sign-out failed', signOutError)
+          setFailure('No authorized administrator profile was found for this account. Password reset is only available to authorized administrators. Contact the site owner if you need access.')
+          return
+        }
+        resolvedRef.current = true
+        setIsAdminUser(true)
+        setIsRecoverySession(true)
+        setReady(true)
+        setError('')
+        setChecking(false)
+        clearUrlAuthParams()
+      } catch (cause) {
+        if (!isCurrentRecoveryCheck() || resolvedRef.current) return
+        console.error('SOMA SMART password recovery authorization failed', cause)
+        const { error: signOutError } = await supabase!.auth.signOut()
+        if (signOutError) console.error('SOMA SMART unverifiable recovery session sign-out failed', signOutError)
         setFailure('Your administrator account could not be verified due to a system error. Please try the reset link again or request a new one.')
-        return
       }
-      if (!profile) {
-        await supabase!.auth.signOut().catch(() => undefined)
-        setFailure('No administrator profile was found for this account. Password reset is only available to authorized administrators. Contact the site owner if you need access.')
-        return
-      }
-      if (profile.role !== 'admin') {
-        await supabase!.auth.signOut().catch(() => undefined)
-        setFailure('This account is not authorized to reset a password here. Only authorized administrator accounts can use password recovery.')
-        return
-      }
-      resolved = true
-      setIsAdminUser(true)
-      setIsRecoverySession(true)
-      setReady(true)
-      setError('')
-      setChecking(false)
-      // Clear callback params from the URL after a valid recovery session is established.
-      clearUrlAuthParams()
     }
 
     async function checkExistingSession() {
-      if (!active || resolved) return
+      if (!isCurrentRecoveryCheck() || resolvedRef.current) return
       const { data: { session }, error: sessionError } = await supabase!.auth.getSession()
-      if (!active || resolved) return
+      if (!isCurrentRecoveryCheck() || resolvedRef.current) return
       if (sessionError) {
         console.error('SOMA SMART recovery session lookup failed', sessionError)
         if (!expectRecovery) {
@@ -1104,33 +973,34 @@ function AdminResetPasswordPage() {
 
     const expectRecovery = hasRecoveryParams()
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (!active || resolved) return
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!isCurrentRecoveryCheck() || resolvedRef.current) return
       if (event === 'PASSWORD_RECOVERY') {
-        if (session?.user) {
-          await verifyAdminSession(session.user.id)
-        } else {
-          await checkExistingSession()
-        }
+        window.setTimeout(() => {
+          if (!isCurrentRecoveryCheck() || resolvedRef.current) return
+          if (session?.user) void verifyAdminSession(session.user.id)
+          else void checkExistingSession()
+        }, 0)
         return
       }
-      if (event === 'SIGNED_IN' && session?.user && (expectRecovery || !resolved)) {
-        await verifyAdminSession(session.user.id)
+      if (event === 'SIGNED_IN' && session?.user) {
+        window.setTimeout(() => {
+          if (isCurrentRecoveryCheck() && !resolvedRef.current) void verifyAdminSession(session.user.id)
+        }, 0)
       }
     })
 
     void checkExistingSession()
 
-    let attempts = 0
     const poll = window.setInterval(() => {
-      if (!active || resolved) { window.clearInterval(poll); return }
-      attempts += 1
+      if (!isCurrentRecoveryCheck() || resolvedRef.current) { window.clearInterval(poll); return }
+      recoveryAttemptsRef.current += 1
       void checkExistingSession()
-      if (attempts >= 12) window.clearInterval(poll)
+      if (recoveryAttemptsRef.current >= 12) window.clearInterval(poll)
     }, 500)
 
     const timeout = window.setTimeout(() => {
-      if (!active || resolved) return
+      if (!isCurrentRecoveryCheck() || resolvedRef.current) return
       window.clearInterval(poll)
       if (expectRecovery) {
         setFailure('The password reset link could not be verified. It may be invalid, expired, already used, or opened in a different browser than the one used to request the reset. Please request a new reset link.')
@@ -1140,7 +1010,7 @@ function AdminResetPasswordPage() {
     }, 7000)
 
     return () => {
-      active = false
+      if (recoveryCheckIdRef.current === recoveryCheckId) recoveryCheckIdRef.current += 1
       window.clearInterval(poll)
       window.clearTimeout(timeout)
       subscription.unsubscribe()
@@ -1152,43 +1022,7 @@ function AdminResetPasswordPage() {
     setError('')
     setMessage('')
 
-    // ── Appwrite recovery submit ────────────────────────────
-    if (isAppwriteModeEnabled() && appwriteAccount) {
-      if (password.length < 8) { setError('Password must be at least 8 characters long.'); return }
-      if (password !== confirmPassword) { setError('Passwords do not match.'); return }
-      if (!awRecoveryUserId || !awRecoverySecret) {
-        setError('A valid password recovery session is required. Please request a new reset link from the sign-in page.')
-        return
-      }
-      if (!awReady) {
-        setError('Your recovery link is still being verified. Please wait and try again.')
-        return
-      }
-      setBusy(true)
-      try {
-        await appwriteAccount.updateRecovery({
-          userId: awRecoveryUserId,
-          secret: awRecoverySecret,
-          password,
-        })
-        await appwriteAccount.deleteSession('current').catch(() => undefined)
-        setMessage('Your password has been updated successfully. You can now sign in with your new password.')
-        setPassword('')
-        setConfirmPassword('')
-        setBusy(false)
-        setAwReady(false)
-        setAwChecking(false)
-        return
-      } catch (cause) {
-        console.error('SOMA SMART Appwrite password update failed', cause)
-        setError(cause instanceof Error ? cause.message : 'Password could not be updated. Please request a new reset link.')
-        setBusy(false)
-        return
-      }
-    }
-
-    // ── Supabase recovery submit (existing) ─────────────────
-    if (!supabase && !isAppwriteModeEnabled()) { setError('Administrator login is not configured. Add the Supabase or Appwrite settings first.'); return }
+    if (!supabase) { setError('Administrator login is not configured. Add the Supabase settings first.'); return }
     if (password.length < 8) { setError('Password must be at least 8 characters long.'); return }
     if (password !== confirmPassword) { setError('Passwords do not match.'); return }
     if (!isAdminUser || !isRecoverySession) {
@@ -1203,7 +1037,7 @@ function AdminResetPasswordPage() {
       if (/session|jwt|token|auth/i.test(msg)) {
         setError('Your recovery session is missing or no longer valid. Please request a new password reset link.')
       } else {
-        setError(msg)
+        setError(authErrorGuidance(updateError, msg, 'Too many attempts. Please wait a few minutes before trying again, or request a new password reset link.'))
       }
       setBusy(false)
       return
@@ -1218,29 +1052,11 @@ function AdminResetPasswordPage() {
     setBusy(false)
   }
 
-  if (!supabaseConfigured && !appwriteConfigured) {
-    return <main className="login-page"><div className="login-card"><span className="login-logo"><LockKeyhole size={21} /></span><h1>Reset unavailable</h1><p>Administrator login is not configured. Add the Supabase or Appwrite settings first.</p><Link className="back-link" to="/admin/login">← Back to sign in</Link></div></main>
+  if (!supabaseConfigured) {
+    return <main className="login-page"><div className="login-card"><span className="login-logo"><LockKeyhole size={21} /></span><h1>Reset unavailable</h1><p>Administrator login is not configured. Add the Supabase settings first.</p><Link className="back-link" to="/admin/login">← Back to sign in</Link></div></main>
   }
 
-  // ── Appwrite recovery UI ──────────────────────────────────
-  if (isAppwriteModeEnabled() && appwriteAccount) {
-    return (
-      <main className="login-page"><form className="login-card" onSubmit={submit}><span className="login-logo"><LockKeyhole size={21} /></span><span className="eyebrow eyebrow-dark">SOMA SMART ADMINISTRATION</span><h1>Set a new password</h1><p>Choose a strong password for your administrator account.</p>
-        {awChecking && <p className="report-message" role="status"><LoaderCircle className="spinner" size={16} /> Verifying your secure reset link…</p>}
-        {!awChecking && awReady && <>
-          <label>New password<input type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={8} /></label>
-          <label>Confirm new password<input type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required minLength={8} /></label>
-        </>}
-        {!awChecking && error && !message && <p className="inline-error" role="alert">{error}</p>}
-        {message && <p className="success-message" role="status"><Check size={16} /> {message}</p>}
-        {!awChecking && awReady && !message && <button className="button button-primary login-submit" disabled={busy}>{busy ? 'Updating password…' : 'Update password'} <ArrowRight size={16} /></button>}
-        {message ? <Link className="button button-primary login-submit" to="/admin/login">Go to sign in <ArrowRight size={16} /></Link> : <Link className="back-link" to="/admin/forgot-password">Request a new reset link</Link>}
-        <Link className="back-link" to="/admin/login">← Back to sign in</Link>
-      </form></main>
-    )
-  }
-
-  // ── Supabase recovery UI (existing) ───────────────────────
+  // ── Supabase recovery UI ──────────────────────────────────
   return <main className="login-page"><form className="login-card" onSubmit={submit}><span className="login-logo"><LockKeyhole size={21} /></span><span className="eyebrow eyebrow-dark">SOMA SMART ADMINISTRATION</span><h1>Set a new password</h1><p>Choose a strong password for your administrator account.</p>
     {checking && <p className="report-message" role="status"><LoaderCircle className="spinner" size={16} /> Verifying your secure reset link…</p>}
     {!checking && ready && isRecoverySession && isAdminUser && <>
@@ -1256,23 +1072,26 @@ function AdminResetPasswordPage() {
 }
 function AdminPage() {
   const demoActive = isDemoModeEnabled() && isDemoModeAllowed()
-  const [isAdmin, setIsAdmin] = useState<boolean | null>(demoActive ? true : ((supabaseConfigured || appwriteConfigured) ? null : false))
-  const [resources, setResources] = useState<Resource[]>([])
-  const [dashboardStats, setDashboardStats] = useState({ total_resources: 0, published_resources: 0, draft_resources: 0, total_downloads: 0, textbook_resources: 0, past_papers: 0, study_notes: 0 })
-  const [reports, setReports] = useState<ResourceReport[]>([])
-  const [contactMessages, setContactMessages] = useState<ContactMessage[]>([])
-  const [adminProfiles, setAdminProfiles] = useState<AdminProfile[]>([])
-  const [currentProfileId, setCurrentProfileId] = useState('')
-  const [settingsName, setSettingsName] = useState('')
-  const [categories, setCategories] = useState<Category[]>([])
-  const [subjects, setSubjects] = useState<Subject[]>([])
+  const adminBackendConfigured = supabaseConfigured
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(demoActive ? true : (adminBackendConfigured ? null : false))
+  const [resources, setResources] = useState<Resource[]>(() => demoActive ? getDemoState().resources : [])
+  const [dashboardStats, setDashboardStats] = useState<AdminDashboardStats>(() => demoActive ? computeDemoStats(getDemoState().resources) : { total_resources: 0, published_resources: 0, draft_resources: 0, total_downloads: 0, textbook_resources: 0, past_papers: 0, study_notes: 0 })
+  const [reports, setReports] = useState<ResourceReport[]>(() => demoActive ? getDemoState().reports : [])
+  const [contactMessages, setContactMessages] = useState<ContactMessage[]>(() => demoActive ? getDemoState().contactMessages : [])
+  const [adminProfiles, setAdminProfiles] = useState<AdminProfile[]>(() => demoActive ? getDemoState().profiles : [])
+  const [currentProfileId, setCurrentProfileId] = useState(() => demoActive ? DEMO_ADMIN_ID : '')
+  const [settingsName, setSettingsName] = useState(() => demoActive ? (getDemoState().profiles.find((profile) => profile.id === DEMO_ADMIN_ID)?.full_name ?? DEMO_ADMIN_NAME) : '')
+  const [categories, setCategories] = useState<Category[]>(() => demoActive ? getDemoState().categories : [])
+  const [subjects, setSubjects] = useState<Subject[]>(() => demoActive ? getDemoState().subjects : [])
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null)
+  const [uploadCancellable, setUploadCancellable] = useState(false)
   const [documentDragActive, setDocumentDragActive] = useState(false)
   const [coverDragActive, setCoverDragActive] = useState(false)
   const uploadControllerRef = useRef<AbortController | null>(null)
+  const dashboardActiveRef = useRef(false)
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [categoryId, setCategoryId] = useState('')
@@ -1297,7 +1116,7 @@ function AdminPage() {
   const [coverPreviewUrl, setCoverPreviewUrl] = useState('')
   const [removeExistingCover, setRemoveExistingCover] = useState(false)
   const demoFileUrlsRef = useRef<Record<string, string>>({})
-  const demoInitializedRef = useRef(false)
+  const demoInitializedRef = useRef(demoActive)
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -1337,7 +1156,7 @@ function AdminPage() {
     if (preset.descriptionHint && !description.trim()) setDescription(preset.descriptionHint)
   }
 
-  async function loadDashboard() {
+  const loadDashboard = useCallback(async () => {
     if (demoActive) {
       const state = getDemoState()
       demoInitializedRef.current = true
@@ -1354,120 +1173,81 @@ function AdminPage() {
       setError('')
       return
     }
-    if (isAppwriteModeEnabled()) {
-      try {
-        const isAdmin = await appwriteVerifyAdminMembership()
-        if (!isAdmin) {
-          setIsAdmin(false)
-          return
-        }
-        const [resultRes, categoriesRes, subjectsRes, statsRes, reportsRes, messagesRes, userRes] = await Promise.allSettled([
-          getResources({ limit: 1000, includeUnpublished: true, sort: 'recent' }),
-          getCategories(true),
-          getSubjects(true),
-          getAdminDashboardStats(),
-          getReports(),
-          getContactMessages(),
-          appwriteGetCurrentUser(),
-        ])
-        if (resultRes.status === 'fulfilled') setResources(resultRes.value.items)
-        if (categoriesRes.status === 'fulfilled') setCategories(categoriesRes.value)
-        if (subjectsRes.status === 'fulfilled') setSubjects(subjectsRes.value)
-        if (statsRes.status === 'fulfilled') setDashboardStats(statsRes.value)
-        if (reportsRes.status === 'fulfilled') setReports(reportsRes.value)
-        if (messagesRes.status === 'fulfilled') setContactMessages(messagesRes.value)
-        if (userRes.status === 'fulfilled') {
-          setCurrentProfileId(userRes.value.$id)
-          setSettingsName(userRes.value.name || '')
-        }
-        setIsAdmin(true)
-        const failures = [
-          resultRes.status === 'rejected' ? `Resources: ${readableError(resultRes.reason)}` : '',
-          categoriesRes.status === 'rejected' ? `Categories: ${readableError(categoriesRes.reason)}` : '',
-          subjectsRes.status === 'rejected' ? `Subjects: ${readableError(subjectsRes.reason)}` : '',
-          statsRes.status === 'rejected' ? `Statistics: ${readableError(statsRes.reason)}` : '',
-          reportsRes.status === 'rejected' ? `Reports: ${readableError(reportsRes.reason)}` : '',
-          messagesRes.status === 'rejected' ? `Contact messages: ${readableError(messagesRes.reason)}` : '',
-          userRes.status === 'rejected' ? `Account details: ${readableError(userRes.reason)}` : '',
-        ].filter(Boolean)
-        setError(failures.join(' · '))
-      } catch (cause) {
-        setError(readableError(cause))
-        setIsAdmin(true)
-      }
+    if (!supabase) { setIsAdmin(false); return }
+    let access
+    try {
+      access = await verifySupabaseAdminAccess()
+    } catch (cause) {
+      console.error('SOMA SMART administrator authorization failed', cause)
+      const { error: signOutError } = await supabase.auth.signOut()
+      if (signOutError) console.error('SOMA SMART unverifiable session sign-out failed', signOutError)
+      setError(adminVerifyErrorGuidance(cause, 'Administrator access could not be verified. Please sign in again.'))
+      setIsAdmin(false)
       return
     }
-    if (!supabase) return
-    const { data: { user }, error: userError } = await supabase.auth.getUser()
-    if (userError) { console.error('SOMA SMART administrator identity lookup failed', userError); setError('Administrator access could not be verified. Please sign in again.'); setIsAdmin(false); return }
-    if (!user) { setIsAdmin(false); return }
-    const { data: profile, error: profileError } = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle()
-    if (profileError) { console.error('SOMA SMART administrator profile lookup failed', profileError); await supabase.auth.signOut(); setError('Administrator access could not be verified. Please sign in again.'); setIsAdmin(false); return }
-    if (profile?.role !== 'admin') { await supabase.auth.signOut(); setIsAdmin(false); return }
-    try {
-      const [resultRes, categoriesRes, subjectsRes, statsRes, reportsRes, messagesRes, profilesRes] = await Promise.allSettled([
-        getResources({ limit: 1000, includeUnpublished: true, sort: 'recent' }),
-        getCategories(true),
-        getSubjects(true),
-        getAdminDashboardStats(),
-        getReports(),
-        getContactMessages(),
-        getAdminProfiles(),
-      ])
-      if (resultRes.status === 'fulfilled') setResources(resultRes.value.items)
-      if (categoriesRes.status === 'fulfilled') setCategories(categoriesRes.value)
-      if (subjectsRes.status === 'fulfilled') setSubjects(subjectsRes.value)
-      if (statsRes.status === 'fulfilled') setDashboardStats(statsRes.value)
-      if (reportsRes.status === 'fulfilled') setReports(reportsRes.value)
-      if (messagesRes.status === 'fulfilled') setContactMessages(messagesRes.value)
-      if (profilesRes.status === 'fulfilled') {
-        setAdminProfiles(profilesRes.value)
-        setSettingsName(profilesRes.value.find((profile) => profile.id === user.id)?.full_name ?? '')
-      }
-      setCurrentProfileId(user.id)
-      setIsAdmin(true)
-      const failures = [resultRes, categoriesRes, subjectsRes, statsRes, reportsRes, messagesRes, profilesRes]
-        .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
-      if (failures.length > 0) setError(readableError(failures[0].reason))
-    } catch (cause) { setError(readableError(cause)); setIsAdmin(true) }
-  }
+    if (!access.userId) { setIsAdmin(false); return }
+    if (!access.isAdmin) {
+      const { error: signOutError } = await supabase.auth.signOut()
+      if (signOutError) console.error('SOMA SMART unauthorized session sign-out failed', signOutError)
+      setIsAdmin(false)
+      return
+    }
+    const userId = access.userId
+    const [resultRes, categoriesRes, subjectsRes, statsRes, reportsRes, messagesRes, profilesRes] = await Promise.allSettled([
+      getResources({ limit: 1000, includeUnpublished: true, sort: 'recent' }),
+      getCategories(true),
+      getSubjects(true),
+      getAdminDashboardStats(),
+      getReports(),
+      getContactMessages(),
+      getAdminProfiles(),
+    ])
+    if (resultRes.status === 'fulfilled') setResources(resultRes.value.items)
+    if (categoriesRes.status === 'fulfilled') setCategories(categoriesRes.value)
+    if (subjectsRes.status === 'fulfilled') setSubjects(subjectsRes.value)
+    if (statsRes.status === 'fulfilled') setDashboardStats(statsRes.value)
+    if (reportsRes.status === 'fulfilled') setReports(reportsRes.value)
+    if (messagesRes.status === 'fulfilled') setContactMessages(messagesRes.value)
+    if (profilesRes.status === 'fulfilled') {
+      setAdminProfiles(profilesRes.value)
+      setSettingsName(profilesRes.value.find((profile) => profile.id === userId)?.full_name ?? '')
+    }
+    setCurrentProfileId(userId)
+    setIsAdmin(true)
+    const failures = [resultRes, categoriesRes, subjectsRes, statsRes, reportsRes, messagesRes, profilesRes]
+      .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+    if (failures.length > 0) setError(readableError(failures[0].reason))
+  }, [demoActive])
 
   useEffect(() => {
-    if (demoActive) {
-      void loadDashboard()
-      return
-    }
-    if (isAppwriteModeEnabled() && appwriteAccount) {
-      void appwriteAccount.getSession('current').then(async (session) => {
-        if (!session) {
-          setIsAdmin(false)
-          return
-        }
-        void loadDashboard()
-      }).catch(() => {
-        setIsAdmin(false)
-      })
-      return
-    }
+    if (demoActive) return
     if (!supabase) return
+    dashboardActiveRef.current = true
     void supabase.auth.getSession().then(({ error: sessionError }) => {
+      if (!dashboardActiveRef.current) return
       if (sessionError) {
         console.error('SOMA SMART session lookup failed', sessionError)
-        setError('Administrator access could not be verified. Please sign in again.')
+        setError(adminVerifyErrorGuidance(sessionError, 'Administrator access could not be verified. Please sign in again.'))
         setIsAdmin(false)
         return
       }
       return loadDashboard()
     })
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (!dashboardActiveRef.current) return
       if (event === 'PASSWORD_RECOVERY') {
         navigate('/admin/reset-password', { replace: true })
         return
       }
-      void loadDashboard()
+      window.setTimeout(() => {
+        if (dashboardActiveRef.current) void loadDashboard()
+      }, 0)
     })
-    return () => subscription.unsubscribe()
-  }, [])
+    return () => {
+      dashboardActiveRef.current = false
+      subscription.unsubscribe()
+    }
+  }, [demoActive, loadDashboard, navigate])
 
   useEffect(() => () => {
     if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl)
@@ -1502,11 +1282,12 @@ function AdminPage() {
     if (uploadControllerRef.current) return
     setError('')
     setMessage('')
-    if (!demoActive && !supabase && !isAppwriteModeEnabled()) { setError('Supabase is not configured.'); return }
+    if (!demoActive && !supabase) { setError('Supabase is not configured.'); return }
     if (!editingResource && !file) { setError('Choose a PDF, DOCX or PPTX document to upload.'); return }
     if (file && file.size > maxUploadBytes) { setError('The selected document is larger than the 50 MB limit.'); return }
     const controller = new AbortController()
     uploadControllerRef.current = controller
+    setUploadCancellable(true)
     setBusy(true)
     setUploadProgress({ percent: 0, status: 'Preparing upload…' })
     try {
@@ -1618,6 +1399,7 @@ function AdminPage() {
       else setError(readableError(cause))
     } finally {
       uploadControllerRef.current = null
+      setUploadCancellable(false)
       setBusy(false)
       setUploadProgress(null)
     }
@@ -1625,11 +1407,6 @@ function AdminPage() {
 
   function cancelUpload() {
     if (uploadProgress?.status.startsWith('Saving')) return
-    if (isAppwriteModeEnabled()) {
-      setUploadProgress((current) => current
-        ? { ...current, status: 'Cancellation requested. Finishing the current file transfer…' }
-        : current)
-    }
     uploadControllerRef.current?.abort()
   }
 
@@ -1884,11 +1661,9 @@ function AdminPage() {
         return
       }
       await setAdminProfileName(settingsName)
-      if (!isAppwriteModeEnabled()) {
-        setAdminProfiles((current) => current.map((item) => item.id === currentProfileId
-          ? { ...item, full_name: settingsName.trim() }
-          : item))
-      }
+      setAdminProfiles((current) => current.map((item) => item.id === currentProfileId
+        ? { ...item, full_name: settingsName.trim() }
+        : item))
       setMessage('Your administrator profile was updated.')
     } catch (cause) { setError(readableError(cause)) }
   }
@@ -1902,11 +1677,6 @@ function AdminPage() {
       navigate('/', { replace: true })
       return
     }
-    if (isAppwriteModeEnabled() && appwriteAccount) {
-      await appwriteAccount.deleteSession('current').catch(() => undefined)
-      navigate('/', { replace: true })
-      return
-    }
     if (!supabase) return
     const { error: signOutError } = await supabase.auth.signOut()
     if (signOutError) { console.error('SOMA SMART administrator sign-out failed', signOutError); setError('Sign out failed. Please try again.'); return }
@@ -1914,7 +1684,7 @@ function AdminPage() {
   }
 
   if (isAdmin === null) return <main className="center-state"><LoaderCircle className="spinner" size={30} /><p>Verifying administrator access…</p></main>
-  if (!isAdmin) return <Navigate to={(supabaseConfigured || appwriteConfigured) ? '/admin/login' : '/'} replace />
+  if (!isAdmin) return <Navigate to={supabaseConfigured ? '/admin/login' : '/'} replace />
 
   const visibleResources = resources.filter((resource) => {
     const text = `${resource.title} ${resource.description ?? ''} ${resource.keywords.join(' ')} ${resource.categories?.name ?? ''} ${resource.subjects?.name ?? ''}`.toLowerCase()
@@ -1956,7 +1726,7 @@ function AdminPage() {
           {editingResource?.cover_image_path && !coverImage && <button className="cover-remove" type="button" aria-pressed={removeExistingCover} onClick={() => setRemoveExistingCover((remove) => !remove)}>{removeExistingCover ? 'Keep current cover image' : 'Remove current cover image'}</button>}
           <label className="publish-option"><input type="checkbox" checked={published} onChange={(event) => setPublished(event.target.checked)} /><span><strong>Publish immediately</strong><small>Leave unchecked to save as an unpublished draft.</small></span></label>
           <button className="button button-primary upload-submit" disabled={busy}>{busy ? 'Saving resource…' : editingResource ? 'Save changes' : 'Upload resource'} <ArrowRight size={16} /></button>
-          {uploadProgress && <div className="upload-progress" role="status"><div><span>{uploadProgress.status}</span><strong>{uploadProgress.percent}%</strong></div><progress value={uploadProgress.percent} max="100" />{uploadControllerRef.current && !uploadProgress.status.startsWith('Saving') && <button className="table-action" type="button" onClick={cancelUpload}>Cancel upload</button>}</div>}
+          {uploadProgress && <div className="upload-progress" role="status"><div><span>{uploadProgress.status}</span><strong>{uploadProgress.percent}%</strong></div><progress value={uploadProgress.percent} max="100" />{uploadCancellable && !uploadProgress.status.startsWith('Saving') && <button className="table-action" type="button" onClick={cancelUpload}>Cancel upload</button>}</div>}
           {editingResource && <button className="button button-secondary upload-submit" type="button" onClick={cancelEdit}>Cancel editing</button>}
         </form>
         <section className="admin-resources" id="manage">
@@ -1983,8 +1753,8 @@ function AdminPage() {
       </section>
       <section className="admin-resources report-list-section" id="reports"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">STUDENT FEEDBACK</span><h2>Resource reports</h2></div><span className="admin-total">{reports.length}</span></div>{reports.length ? <div className="admin-resource-list">{reports.map((report) => <article className="report-row" key={report.id}><div className="report-copy"><strong>{report.resources?.title ?? 'Removed resource'}</strong><small>{report.reason} · {new Date(report.created_at).toLocaleDateString()}</small>{report.description && <p>{report.description}</p>}</div><select aria-label={`Status for report about ${report.resources?.title ?? 'resource'}`} value={report.status} onChange={(event) => handleReportStatusChange(report, event.target.value)}><option value="open">Open</option><option value="reviewing">Reviewing</option><option value="resolved">Resolved</option><option value="dismissed">Dismissed</option></select></article>)}</div> : <div className="admin-empty"><Flag size={22} /><p>No student reports yet.</p></div>}</section>
       <section className="admin-resources report-list-section" id="messages"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">STUDENT ENQUIRIES</span><h2>Contact messages</h2></div><span className="admin-total">{contactMessages.length}</span></div>{contactMessages.length ? <div className="admin-resource-list">{contactMessages.map((contact) => <article className="report-row" key={contact.id}><div className="report-copy"><strong>{contact.subject}</strong><small>{contact.full_name} · <a href={`mailto:${contact.email}`}>{contact.email}</a> · {new Date(contact.created_at).toLocaleDateString()}</small><p>{contact.message}</p></div><select aria-label={`Status for contact message ${contact.subject}`} value={contact.status} onChange={(event) => handleContactStatusChange(contact, event.target.value)}><option value="new">New</option><option value="reviewing">Reviewing</option><option value="resolved">Resolved</option></select></article>)}</div> : <div className="admin-empty"><CircleHelp size={22} /><p>No contact messages yet.</p></div>}</section>
-      <section className="admin-resources report-list-section" id="administrators"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">ACCESS CONTROL</span><h2>Administrator management</h2></div>{!isAppwriteModeEnabled() && <span className="admin-total">{adminProfiles.filter((profile) => profile.role === 'admin').length}</span>}</div>{isAppwriteModeEnabled() ? <p className="admin-help">Appwrite team membership is the source of administrator access. Manage team members in the Appwrite Console; this dashboard does not display profile-role data as authoritative or modify privileged roles from the browser.</p> : <><p className="admin-help">Create user accounts through Supabase Authentication. Here, administrators can grant or remove administrator access for existing profiles. Role changes are protected by database authorization.</p><div className="admin-resource-list">{adminProfiles.map((profile) => <article className="admin-resource-row" key={profile.id}><span className="admin-file-icon"><ShieldCheck size={17} /></span><div className="admin-resource-copy"><strong>{profile.full_name || 'Unnamed account'}{profile.id === currentProfileId ? ' (you)' : ''}</strong><small>{profile.id} · joined {new Date(profile.created_at).toLocaleDateString()}</small></div><span className={`status-pill${profile.role === 'admin' ? ' status-live' : ''}`}>{profile.role}</span>{profile.id !== currentProfileId && <button className="table-action" type="button" onClick={() => void changeProfileRole(profile)}>{profile.role === 'admin' ? 'Revoke admin' : 'Make admin'}</button>}</article>)}</div></>}</section>
-      <section className="admin-form-card admin-settings" id="settings"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">ACCOUNT PREFERENCES</span><h2>Administrator settings</h2></div><LockKeyhole size={19} /></div><form className="settings-form" onSubmit={saveSettings}><label>Display name<input value={settingsName} onChange={(event) => setSettingsName(event.target.value)} required minLength={2} maxLength={120} /></label><p>{isAppwriteModeEnabled() ? 'Your password is managed securely by Appwrite Authentication and cannot be changed here.' : 'Your password is managed securely by Supabase Authentication and cannot be changed here.'}</p><button className="button button-primary">Save profile</button></form></section>
+      <section className="admin-resources report-list-section" id="administrators"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">ACCESS CONTROL</span><h2>Administrator management</h2></div><span className="admin-total">{adminProfiles.filter((profile) => profile.role === 'admin').length}</span></div><p className="admin-help">Create user accounts through Supabase Authentication. Here, administrators can grant or remove administrator access for existing profiles. Role changes are protected by database authorization.</p><div className="admin-resource-list">{adminProfiles.map((profile) => <article className="admin-resource-row" key={profile.id}><span className="admin-file-icon"><ShieldCheck size={17} /></span><div className="admin-resource-copy"><strong>{profile.full_name || 'Unnamed account'}{profile.id === currentProfileId ? ' (you)' : ''}</strong><small>{profile.id} · joined {new Date(profile.created_at).toLocaleDateString()}</small></div><span className={`status-pill${profile.role === 'admin' ? ' status-live' : ''}`}>{profile.role}</span>{profile.id !== currentProfileId && <button className="table-action" type="button" onClick={() => void changeProfileRole(profile)}>{profile.role === 'admin' ? 'Revoke admin' : 'Make admin'}</button>}</article>)}</div></section>
+      <section className="admin-form-card admin-settings" id="settings"><div className="admin-card-heading"><div><span className="eyebrow eyebrow-dark">ACCOUNT PREFERENCES</span><h2>Administrator settings</h2></div><LockKeyhole size={19} /></div><form className="settings-form" onSubmit={saveSettings}><label>Display name<input value={settingsName} onChange={(event) => setSettingsName(event.target.value)} required minLength={2} maxLength={120} /></label><p>Your password is managed securely by Supabase Authentication and cannot be changed here.</p><button className="button button-primary">Save profile</button></form></section>
     </section>
   </main>
 }

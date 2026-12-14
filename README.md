@@ -29,17 +29,51 @@ SOMA SMART is a free digital library for secondary school students in Tanzania. 
 1. Install dependencies: `npm install`
 2. Copy `.env.example` to `.env.local`.
 3. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` using your Supabase project's project URL and publishable/anon key.
-4. Apply the SQL migration in `supabase/migrations/202611040001_initial_schema.sql` using the Supabase SQL editor or Supabase CLI.
-5. Start the development server: `npm run dev`
+4. Start the development server: `npm run dev`
 
 The public pages render without Supabase credentials, but live library data and administrator features remain unavailable until configured. The service-role key must never be placed in frontend environment variables.
 Set `VITE_CONTACT_EMAIL` to an official support address to enable the contact link; it is optional.
+
+## Separate staging environment
+
+Staging uses separate variable names and never falls back to the production values in `.env.local`.
+
+1. Copy `.env.staging.example` to `.env.staging.local`.
+2. Replace `VITE_STAGING_SUPABASE_URL` and `VITE_STAGING_SUPABASE_ANON_KEY` with the URL and publishable/anon key for the **SOMA SMART STAGING** project only. Set `VITE_STAGING_CONTACT_EMAIL` if needed.
+3. Run `npm run dev:staging` for local staging-mode development.
+4. Run `npm run build:staging` to build staging assets. To serve the built staging site locally, run `npm run preview:staging`.
+
+The normal `npm run dev` and `npm run build` commands continue to use `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and `VITE_CONTACT_EMAIL`. `.env.staging.local` is ignored by Git (`*.local`); do not put production credentials in `.env.staging.local` or commit either local environment file. Only a publishable/anon key belongs in frontend configuration.
+
+## Staging-only migration checklist
+
+**No migration is run automatically by these commands. Do not run this checklist against production.**
+
+1. Confirm the Supabase Dashboard project name and project reference are for **SOMA SMART STAGING**. Compare the project reference in the staging URL; stop if it matches production.
+2. Inspect staging data, schema, policies, Storage buckets, and migration history read-only before applying anything. Do not assume staging is empty.
+3. Review the local migrations in filename order:
+   - `202611040001_initial_schema.sql` — initial schema, policies, functions, Storage buckets, and seeds. The subject-seed comma syntax has been corrected in the local file. It also updates bucket settings on conflict. Confirm migration history before deployment and never replay it if already recorded as applied.
+   - `202611080002_material_categories.sql` — inserts specialized categories, skipping exact-name conflicts.
+   - `202612130001_add_literature_in_english_subject.sql` — inserts the A-Level subject, skipping exact `(name, academic_level)` conflicts. Check for case/whitespace variants and verify the unique constraint first.
+4. Reconcile migration history against the files. If the initial migration is already applied, do not replay it; use reviewed forward-only corrective migrations only when required by the verified staging state.
+5. Before any staging deployment, review the exact SQL and its effects on existing rows, policies, functions, indexes, and Storage configuration. Obtain approval before applying each required migration.
+6. If approved, apply only to the confirmed staging project, one migration at a time. Verify each result read-only before proceeding, then test RLS with anon/student/admin sessions and verify Storage access and application flows.
+7. Keep production credentials and project untouched. Production migration or deployment requires separate review and approval after staging sign-off.
 
 ## First administrator
 
 1. In Supabase Authentication, create the first user from the Supabase dashboard. Public user registration is not part of this application.
 2. Find that user's UUID in Authentication → Users.
-3. In the SQL editor, grant the role to that specific account:
+3. Confirm that a profile row already exists for that exact UUID:
+
+   ```sql
+   select id, role
+   from public.profiles
+   where id = 'AUTH_USER_UUID';
+   ```
+
+   If no row is returned, stop and investigate before granting access. The login flow does not create or promote profiles; existing Auth users without a profile require a separately reviewed repair.
+4. Only after verifying the account and existing profile, grant the role to that specific account:
 
    ```sql
    update public.profiles
@@ -47,21 +81,15 @@ Set `VITE_CONTACT_EMAIL` to an official support address to enable the contact li
    where id = 'AUTH_USER_UUID';
    ```
 
-4. Sign in at `/admin/login`.
+5. Sign in at `/admin/login`.
 
-The auth trigger creates new profile rows with the non-privileged `student` role. Only an existing administrator can alter roles through policies.
+The auth trigger creates new profile rows with the non-privileged `student` role. Administrator access is checked through the database-backed `is_admin()` function, which reads the trusted profile role; user-editable Auth metadata is not an authorization source. Only an existing administrator can change other users' roles through the protected database function.
 
-## Appwrite development backend (optional)
+## Backend and source-data audit
 
-Appwrite mode is enabled only by `VITE_APPWRITE_MODE=true` during local Vite development. Production builds use the Supabase backend.
+Supabase is the only backend used by the website. Authentication, PostgreSQL, private Storage, resource downloads, reports, contact messages and administrator operations all use Supabase. The repository contains no Appwrite SDK or Appwrite Function implementation.
 
-1. Deploy `functions/soma-public-api` and `functions/soma-admin-api` in the Appwrite project and note each function's actual ID.
-2. Set `VITE_APPWRITE_FUNCTION_PUBLIC_URL` and `VITE_APPWRITE_FUNCTION_ADMIN_URL` to `https://<region>.cloud.appwrite.io/v1/functions/<actual-function-id>`, copying each ID from the Appwrite Console. Do not append `/executions`.
-3. Configure the function runtime variables: `SOMA_APPWRITE_ENDPOINT`, `SOMA_APPWRITE_PROJECT_ID`, `SOMA_APPWRITE_API_KEY`, `SOMA_DATABASE_ID`, `SOMA_TEAM_ADMINS`, `SOMA_CORS_ORIGIN` (the exact HTTPS frontend origin), and the collection IDs required by each function. The public API also needs `SOMA_COLLECTION_SUBJECTS` to serve active subjects. Keep `SOMA_APPWRITE_API_KEY` in server-side Function settings only; never put it in `VITE_*` variables.
-4. Configure execution permissions for the intended callers. The admin function verifies administrator-team membership server-side even when a caller can invoke it.
-5. In the resources collection, configure `download_count` as an integer attribute with default `0` and minimum `0` to enable download tracking and popular sorting. New resource uploads omit this optional counter so resource creation still works before the attribute is configured. The popular-resource query needs a Key index on `status` ascending and `download_count` descending. In the downloads collection, ensure `resource_id` has a Key index for download-count reconciliation. Attribute defaults do not backfill existing documents; verify existing values before enabling popular sorting.
-
-If a function ID is missing or incorrect, Appwrite returns “Function with the requested ID could not be found” and admin operations that use that function remain unavailable.
+Two optional, read-only scripts remain for auditing the historical Appwrite source before any separate data migration: `scripts/inspect-categories-perms.mjs` and `scripts/verify-is-active.mjs`. They are not used by the website. If needed, provide `APPWRITE_ENDPOINT`, `APPWRITE_PROJECT_ID`, `APPWRITE_API_KEY` and `APPWRITE_DATABASE_ID` in a local terminal session only; never commit or print credential values. The scripts do not modify Appwrite data. No Appwrite cloud project, records, files or deployed Functions have been changed by this repository cleanup.
 
 ## Storage and access
 
@@ -75,17 +103,16 @@ If a function ID is missing or incorrect, Appwrite returns “Function with the 
 ## Commands
 
 - `npm run dev` — local development
+- `npm run dev:staging` — local development with staging-only Supabase settings
 - `npm run build` — TypeScript project build and production bundle
+- `npm run build:staging` — TypeScript project build and staging-mode bundle
 - `npm run lint` — Oxlint
 - `npm run preview` — preview the production bundle locally
+- `npm run preview:staging` — preview the staging bundle locally
 
 ## Deployment
 
-1. Deploy the Vite app to Vercel with the repository's build command `npm run build` and output directory `dist`.
-2. Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in Vercel's environment settings.
-3. Apply the migration to the production Supabase project and create the initial administrator.
-4. Add the deployed domain to Supabase Authentication's allowed redirect URLs.
-5. Configure a custom domain in Vercel if needed.
+Deploy staging first using `npm run build:staging` and output directory `dist`; configure the staging-only variables in the staging host environment and add that staging hostname to Supabase Authentication's allowed redirect URLs. Apply only migrations reviewed and approved for the confirmed staging project. Production deployment, migration, and account bootstrap require separate approval.
 
 The frontend uses only the Supabase publishable/anon key. Row Level Security and Storage policies are the authorization boundary; never expose a Supabase service-role key.
 # soma-smart

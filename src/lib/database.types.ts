@@ -66,6 +66,7 @@ export type Database = {
     }
     Views: Record<string, never>
     Functions: {
+      is_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
       record_download: { Args: { resource_uuid: string }; Returns: undefined }
       search_resource_ids: { Args: { search_query: string }; Returns: { resource_id: string }[] }
       admin_dashboard_stats: {

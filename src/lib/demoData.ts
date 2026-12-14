@@ -9,7 +9,7 @@ function nowIso(offsetMs = 0) {
 
 // Minimal valid one-page PDF with embedded title text for previews/downloads.
 export function createSamplePdfBlob(title: string): Blob {
-  const safeTitle = title.replace(/[()\\]/g, ' ').slice(0, 80)
+  const safeTitle = title.replace(/[^\x20-\x7e]/g, ' ').replace(/[()\\]/g, ' ').slice(0, 80)
   const content = `BT /F1 20 Tf 50 780 Td (${safeTitle}) Tj ET`
   const objects = [
     '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n',
@@ -73,7 +73,7 @@ export function createDemoResources(categories: Category[], subjects: Subject[])
     {
       ...base,
       id: 'demo-res-tie',
-      title: 'Physics for Secondary Schools — Form II (TIE) [Demo]',
+      title: 'Physics for Secondary Schools — Form V (TIE) [Demo]',
       description: 'Sample TIE curriculum textbook entry for local demo testing. Includes official textbook metadata and a previewable sample document.',
       keywords: ['TIE', 'textbook', 'curriculum', 'physics'],
       category_id: tie.id,
