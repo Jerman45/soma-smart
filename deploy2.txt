@@ -1,0 +1,8 @@
+Target: project SOMA SMART STAGING (xjouxhpmojxpdjbqmstj) · production
+Confirmed by --yes: Deploy 1 Function on project SOMA SMART STAGING (xjouxhpmojxpdjbqmstj) · production
+WARNING: Docker is not running
+Uploading asset (admin-login): supabase/functions/admin-login/index.ts
+Uploading asset (admin-login): supabase/functions/_shared/util.ts
+Uploading asset (admin-login): supabase/functions/_shared/session.ts
+Uploading asset (admin-login): supabase/functions/_shared/db.ts
+{"project_ref":"xjouxhpmojxpdjbqmstj","functions":["admin-login"],"dashboard_url":"https://supabase.com/dashboard/project/xjouxhpmojxpdjbqmstj/functions","message":"Deployed Functions.","target":{"kind":"linked","project_ref":"xjouxhpmojxpdjbqmstj","project_name":"SOMA SMART STAGING","environment":"production"}}

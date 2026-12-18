@@ -1,0 +1,54 @@
+Target: project SOMA SMART STAGING (xjouxhpmojxpdjbqmstj) · production
+Confirmed by --yes: Deploy 10 Functions on project SOMA SMART STAGING (xjouxhpmojxpdjbqmstj) · production
+WARNING: Docker is not running
+Deploying Function: admin-login
+Uploading asset (admin-login): supabase/functions/admin-login/index.ts
+Uploading asset (admin-login): supabase/functions/_shared/util.ts
+Uploading asset (admin-login): supabase/functions/_shared/session.ts
+Uploading asset (admin-login): supabase/functions/_shared/db.ts
+Deploying Function: admin-session
+Uploading asset (admin-session): supabase/functions/admin-session/index.ts
+Uploading asset (admin-session): supabase/functions/_shared/session.ts
+Uploading asset (admin-session): supabase/functions/_shared/util.ts
+Uploading asset (admin-session): supabase/functions/_shared/db.ts
+Deploying Function: admin-logout
+Uploading asset (admin-logout): supabase/functions/admin-logout/index.ts
+Uploading asset (admin-logout): supabase/functions/_shared/session.ts
+Uploading asset (admin-logout): supabase/functions/_shared/util.ts
+Uploading asset (admin-logout): supabase/functions/_shared/db.ts
+Deploying Function: admin-upload
+Uploading asset (admin-upload): supabase/functions/admin-upload/index.ts
+Uploading asset (admin-upload): supabase/functions/_shared/session.ts
+Uploading asset (admin-upload): supabase/functions/_shared/util.ts
+Uploading asset (admin-upload): supabase/functions/_shared/db.ts
+Deploying Function: admin-resource
+Uploading asset (admin-resource): supabase/functions/admin-resource/index.ts
+Uploading asset (admin-resource): supabase/functions/_shared/session.ts
+Uploading asset (admin-resource): supabase/functions/_shared/util.ts
+Uploading asset (admin-resource): supabase/functions/_shared/db.ts
+Deploying Function: admin-taxonomy
+Uploading asset (admin-taxonomy): supabase/functions/admin-taxonomy/index.ts
+Uploading asset (admin-taxonomy): supabase/functions/_shared/session.ts
+Uploading asset (admin-taxonomy): supabase/functions/_shared/util.ts
+Uploading asset (admin-taxonomy): supabase/functions/_shared/db.ts
+Deploying Function: admin-reports
+Uploading asset (admin-reports): supabase/functions/admin-reports/index.ts
+Uploading asset (admin-reports): supabase/functions/_shared/session.ts
+Uploading asset (admin-reports): supabase/functions/_shared/util.ts
+Uploading asset (admin-reports): supabase/functions/_shared/db.ts
+Deploying Function: admin-messages
+Uploading asset (admin-messages): supabase/functions/admin-messages/index.ts
+Uploading asset (admin-messages): supabase/functions/_shared/session.ts
+Uploading asset (admin-messages): supabase/functions/_shared/util.ts
+Uploading asset (admin-messages): supabase/functions/_shared/db.ts
+Deploying Function: admin-profiles
+Uploading asset (admin-profiles): supabase/functions/admin-profiles/index.ts
+Uploading asset (admin-profiles): supabase/functions/_shared/session.ts
+Uploading asset (admin-profiles): supabase/functions/_shared/util.ts
+Uploading asset (admin-profiles): supabase/functions/_shared/db.ts
+Deploying Function: admin-dashboard
+Uploading asset (admin-dashboard): supabase/functions/admin-dashboard/index.ts
+Uploading asset (admin-dashboard): supabase/functions/_shared/session.ts
+Uploading asset (admin-dashboard): supabase/functions/_shared/util.ts
+Uploading asset (admin-dashboard): supabase/functions/_shared/db.ts
+{"project_ref":"xjouxhpmojxpdjbqmstj","functions":["admin-login","admin-session","admin-logout","admin-upload","admin-resource","admin-taxonomy","admin-reports","admin-messages","admin-profiles","admin-dashboard"],"dashboard_url":"https://supabase.com/dashboard/project/xjouxhpmojxpdjbqmstj/functions","message":"Deployed Functions.","target":{"kind":"linked","project_ref":"xjouxhpmojxpdjbqmstj","project_name":"SOMA SMART STAGING","environment":"production"}}
